@@ -1,0 +1,16 @@
+[hidden] { display: none !important; } /* otherwise `display: grid` below beats the hidden attribute */
+body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.4; }
+header { display: flex; align-items: baseline; justify-content: space-between; }
+section { display: grid; gap: 0.75rem; }
+.row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+input, button { font: inherit; padding: 0.4rem 0.6rem; }
+#code { width: 5rem; text-transform: uppercase; }
+#share-link { flex: 1; min-width: 10rem; }
+ul { padding-left: 1.2rem; margin: 0; }
+li.turn { font-weight: bold; }
+li.turn::before { content: "▶ "; }
+li.away { opacity: 0.5; }
+.total { font-size: 3rem; font-weight: bold; margin: 0; }
+.status[data-kind="ok"] { color: green; }
+.status[data-kind="bad"] { color: #c00; }
+.error { background: #fee; color: #900; padding: 0.5rem; border-radius: 4px; }

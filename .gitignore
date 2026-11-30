@@ -1,0 +1,5 @@
+node_modules/
+# Saved room state (step 4) — runtime data, not source code
+data/
+.env
+.DS_Store

@@ -1,0 +1,257 @@
+// Server: rooms, connections, tokens, broadcasting, saving.
+// All game logic lives in rules.js. This file never decides what a legal move
+// is; it just asks applyMove and passes the result along.
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { Server } from 'socket.io';
+import {
+  createInitialState,
+  applyMove,
+  getPlayerView,
+  isGameOver,
+  IllegalMoveError,
+  MIN_PLAYERS,
+  MAX_PLAYERS,
+} from './rules.js';
+
+// Render (and most hosts) tell you which port to use via the PORT env var.
+const PORT = Number(process.env.PORT) || 3000;
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLIC_DIR = path.join(ROOT, 'public');
+const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data', 'rooms');
+
+// ---------------------------------------------------------------------------
+// Static files
+// A fixed allow-list instead of "serve whatever path was asked for", so
+// nobody can request /../../etc/passwd. Socket.IO serves its own client
+// script at /socket.io/socket.io.js automatically.
+// ---------------------------------------------------------------------------
+const STATIC_FILES = {
+  '/client.js': ['client.js', 'text/javascript'],
+  '/style.css': ['style.css', 'text/css'],
+};
+
+function serveFile(res, file, type) {
+  fs.readFile(path.join(PUBLIC_DIR, file), (err, body) => {
+    if (err) {
+      res.writeHead(500).end('Server error');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-cache' });
+    res.end(body);
+  });
+}
+
+const httpServer = http.createServer((req, res) => {
+  const { pathname } = new URL(req.url, 'http://localhost');
+  if (STATIC_FILES[pathname]) return serveFile(res, ...STATIC_FILES[pathname]);
+  // "/" and "/room/ABCD" both load the same page; client.js reads the URL.
+  if (pathname === '/' || /^\/room\/[A-Z]{4}$/i.test(pathname)) {
+    return serveFile(res, 'index.html', 'text/html');
+  }
+  res.writeHead(404).end('Not found');
+});
+
+const io = new Server(httpServer);
+
+// ---------------------------------------------------------------------------
+// Rooms
+// room = { code, hostId, players: [player], game: state | null }
+// player = { id, name, token, connections }
+//
+// id vs token: `id` is PUBLIC (sent to everyone, used in game state).
+// `token` is SECRET (only sent to that player) and proves "I own this seat".
+// If they were the same, anyone could take over a seat they saw in the list.
+// ---------------------------------------------------------------------------
+const rooms = new Map();
+
+// No I or O, so codes can't be misread as 1 or 0 when read aloud.
+const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+function newRoomCode() {
+  let code;
+  do {
+    code = Array.from({ length: 4 }, () => CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)]).join('');
+  } while (rooms.has(code));
+  return code;
+}
+
+function addPlayer(room, rawName) {
+  if (room.players.length >= MAX_PLAYERS) throw new UserError('Room is full');
+  const player = {
+    id: `p${room.players.length + 1}`, // players are never removed, so this stays unique
+    name: String(rawName ?? '').trim().slice(0, 20) || `Player ${room.players.length + 1}`,
+    token: crypto.randomBytes(16).toString('hex'), // unguessable
+    connections: 0, // open tabs for this seat; 0 = "away"
+  };
+  room.players.push(player);
+  return player;
+}
+
+// ---------------------------------------------------------------------------
+// Persistence: one JSON file per room, rewritten after every change.
+// Writing to a .tmp file and then renaming it is the standard trick for
+// "atomic" saves: rename either fully happens or doesn't, so a crash mid-write
+// can never leave a half-written, corrupt room file.
+// ---------------------------------------------------------------------------
+function saveRoom(room) {
+  const data = {
+    code: room.code,
+    hostId: room.hostId,
+    game: room.game,
+    // `connections` is live runtime info, so don't save it.
+    players: room.players.map(({ id, name, token }) => ({ id, name, token })),
+  };
+  const file = path.join(DATA_DIR, `${room.code}.json`);
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2));
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+function loadRooms() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  for (const file of fs.readdirSync(DATA_DIR)) {
+    if (!file.endsWith('.json')) continue;
+    try {
+      const data = JSON.parse(fs.readFileSync(path.join(DATA_DIR, file), 'utf8'));
+      // After a restart nobody is connected yet: everyone starts "away".
+      data.players = data.players.map((p) => ({ ...p, connections: 0 }));
+      rooms.set(data.code, data);
+    } catch (err) {
+      console.error(`Skipping unreadable room file ${file}: ${err.message}`);
+    }
+  }
+  console.log(`Loaded ${rooms.size} saved room(s) from ${DATA_DIR}`);
+}
+
+// ---------------------------------------------------------------------------
+// Broadcasting
+// Each seat gets its own Socket.IO "channel" (e.g. "ABCD:p2"). Every tab that
+// player has open joins it. Then sending to one player = emitting to their
+// channel, which is how each player receives only THEIR view of the game.
+// ---------------------------------------------------------------------------
+const seatChannel = (code, playerId) => `${code}:${playerId}`;
+
+function broadcast(room) {
+  const players = room.players.map((p) => ({ id: p.id, name: p.name, connected: p.connections > 0 }));
+  for (const p of room.players) {
+    io.to(seatChannel(room.code, p.id)).emit('room_state', {
+      code: room.code,
+      hostId: room.hostId,
+      players,
+      you: p.id,
+      game: room.game ? getPlayerView(room.game, p.id) : null,
+    });
+  }
+}
+
+// Seat a socket: remember who it is (socket.data) and join its channel.
+function seat(socket, room, player) {
+  unseat(socket); // a socket belongs to at most one seat
+  socket.data.roomCode = room.code;
+  socket.data.playerId = player.id;
+  socket.join(seatChannel(room.code, player.id));
+  player.connections += 1;
+  broadcast(room);
+}
+
+function unseat(socket) {
+  const { roomCode, playerId } = socket.data;
+  if (!roomCode) return;
+  socket.leave(seatChannel(roomCode, playerId));
+  socket.data.roomCode = socket.data.playerId = undefined;
+  const room = rooms.get(roomCode);
+  const player = room?.players.find((p) => p.id === playerId);
+  if (player) {
+    player.connections -= 1; // reaching 0 = "away". We never remove the player.
+    broadcast(room);
+  }
+}
+
+function seatOf(socket) {
+  const room = rooms.get(socket.data.roomCode);
+  const player = room?.players.find((p) => p.id === socket.data.playerId);
+  if (!player) throw new UserError('You are not in a room');
+  return { room, player };
+}
+
+// ---------------------------------------------------------------------------
+// Request handling
+// Every client event uses a Socket.IO "acknowledgement": the client passes a
+// callback and we answer { ok: true, ...data } or { ok: false, error }.
+// The wrapper does that in one place, so each handler can just `throw`.
+// ---------------------------------------------------------------------------
+class UserError extends Error {}
+
+function handle(fn) {
+  return (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    try {
+      reply({ ok: true, ...fn(payload ?? {}) });
+    } catch (err) {
+      if (err instanceof UserError || err instanceof IllegalMoveError) {
+        reply({ ok: false, error: err.message });
+      } else {
+        console.error(err); // a bug: log the details, give the client something vague
+        reply({ ok: false, error: 'Server error' });
+      }
+    }
+  };
+}
+
+io.on('connection', (socket) => {
+  socket.on('create_room', handle(({ name }) => {
+    const room = { code: newRoomCode(), hostId: null, players: [], game: null };
+    const player = addPlayer(room, name);
+    room.hostId = player.id;
+    rooms.set(room.code, room);
+    saveRoom(room);
+    seat(socket, room, player);
+    return { code: room.code, token: player.token };
+  }));
+
+  // Used for joining fresh AND for reconnecting: if the token matches a seat,
+  // you get that seat back; otherwise you're added as a new player.
+  socket.on('join_room', handle(({ code, name, token }) => {
+    const room = rooms.get(String(code ?? '').toUpperCase());
+    if (!room) throw new UserError('No room with that code');
+
+    let player = typeof token === 'string' && room.players.find((p) => p.token === token);
+    if (!player) {
+      if (room.game && !isGameOver(room.game)) throw new UserError('Game already in progress');
+      player = addPlayer(room, name);
+      saveRoom(room);
+    }
+    seat(socket, room, player);
+    return { code: room.code, token: player.token };
+  }));
+
+  socket.on('start_game', handle(() => {
+    const { room, player } = seatOf(socket);
+    if (player.id !== room.hostId) throw new UserError('Only the host can start');
+    if (room.game && !isGameOver(room.game)) throw new UserError('Game already running');
+    if (room.players.length < MIN_PLAYERS) throw new UserError(`Need at least ${MIN_PLAYERS} players`);
+    room.game = createInitialState(room.players.map((p) => p.id));
+    saveRoom(room);
+    broadcast(room);
+    return {};
+  }));
+
+  // The whole server-authoritative loop: intent in, validate, save, broadcast.
+  socket.on('move', handle((move) => {
+    const { room, player } = seatOf(socket);
+    if (!room.game) throw new UserError('Game has not started');
+    room.game = applyMove(room.game, player.id, move); // throws if illegal
+    saveRoom(room);
+    broadcast(room);
+    return {};
+  }));
+
+  socket.on('disconnect', () => unseat(socket));
+});
+
+loadRooms();
+httpServer.listen(PORT, () => console.log(`Listening on http://localhost:${PORT}`));

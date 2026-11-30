@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Race to 21</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>Race to 21</h1>
+    <span id="status" class="status">connecting…</span>
+  </header>
+
+  <p id="error" class="error" hidden></p>
+
+  <!-- Lobby: shown until we're in a room -->
+  <section id="lobby">
+    <label>Your name <input id="name" maxlength="20" autocomplete="off"></label>
+    <button id="create">Host a new game</button>
+    <div class="row">
+      <input id="code" maxlength="4" placeholder="ABCD" autocomplete="off">
+      <button id="join">Join</button>
+    </div>
+  </section>
+
+  <!-- Room: shown once the server sends us room_state -->
+  <section id="room" hidden>
+    <div class="row">
+      Room <strong id="room-code"></strong>
+      <input id="share-link" readonly>
+      <button id="copy">Copy link</button>
+    </div>
+
+    <h2>Players</h2>
+    <ul id="players"></ul>
+
+    <div id="game">
+      <p id="game-status"></p>
+      <p id="total" class="total"></p>
+      <div class="row" id="moves">
+        <button data-amount="1">+1</button>
+        <button data-amount="2">+2</button>
+        <button data-amount="3">+3</button>
+      </div>
+    </div>
+    <button id="start" hidden>Start game</button>
+  </section>
+
+  <!-- Served automatically by the Socket.IO server -->
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/client.js"></script>
+</body>
+</html>

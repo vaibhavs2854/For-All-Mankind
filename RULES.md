@@ -1,0 +1,455 @@
+# For All Mankind — Rules
+
+> Cleaned up from the RulesPal rulebook page (`For All Mankind Rulebook _ RulesPal.html`).
+> Some details live only in the printed **Field Guide** or on the **board** and were not in
+> the source. See [Missing from the source](#missing-from-the-source) at the bottom.
+
+---
+
+## 1. Overview
+
+- **Players:** 4. With fewer, fill the empty seats with bots (see [Bot Rules](#14-bot-rules)).
+- **Goal:** be the first to reach **10 Victory Points (VP)**. Each VP is one of your Ships on
+  the board, so you win **the moment your 10th Ship is validly placed on the board**.
+- **How:** collect Resources and spend them on Colonies, Research, and Espionage Cards, and earn
+  Bonus Tokens.
+- **Direction:** turn order and planet rotation both go **counter-clockwise**, the way the
+  arrows on the board point.
+
+### Quickstart
+
+1. Each player picks an Earth Token and takes its Resources. Place the Planets in their orbits.
+   Each player takes 1 Field Guide, 10 Ships of one color, and 1 unactivated
+   "Secret Nuclear Facilities" Espionage Card.
+2. Player 1 takes as many actions as they want and can afford: build Colonies, buy Research or
+   Espionage, use Espionage Cards, trade with players or The Bank, or launch Tactical Nukes.
+3. When finished, Player 1 collects all Resources from their Earth and Colony Tokens. Then it is
+   Player 2's turn.
+4. After every player has taken a turn, the round ends. Everyone rotates all Planets
+   **1 pip forward**.
+5. When a player has all 10 Ships on the board, that player wins.
+
+---
+
+## 2. Components
+
+| Component | Qty |
+|---|---|
+| Field Guides | 4 |
+| Game Board | 1 |
+| Ruler | 1 |
+| Colony Tokens | 21 |
+| Earth Tokens | 4 |
+| Research Tokens | 9 |
+| Bonus Tokens | 3 |
+| Planets | 9 |
+| Tactical Nukes | 12 |
+| Ships | 40 (10 per player, 4 colors) |
+| Dice | 1 |
+
+**Resource Cards: 100**
+
+| Resource | Qty |
+|---|---|
+| Iron | 25 |
+| Oxygen | 25 |
+| Water | 25 |
+| Fuel | 25 |
+
+**Espionage Cards: 44**
+
+| Card | Qty |
+|---|---|
+| Double Agents | 3 |
+| Reverse Engineering | 4 |
+| Hack The Planet | 5 |
+| Stowaway Drones | 5 |
+| Insider Trading | 6 |
+| "Misplaced" Shipments | 7 |
+| Secret Nuclear Facilities | 14 |
+
+### Planet pieces
+
+| Planet | Color | Group |
+|---|---|---|
+| Mercury | Purple | Inner |
+| Venus | Orange and yellow | Inner |
+| Earth | Brown | Inner |
+| Mars | Red | Inner |
+| Jupiter | Grey-green | Outer |
+| Saturn | Orange with rings | Outer |
+| Uranus | Blue | Outer |
+| Neptune | Dark indigo | Outer |
+| Pluto | Pink | Outer |
+
+The asteroid belt separates the Inner Planets from the Outer Planets.
+
+---
+
+## 3. Setup
+
+### 3.1 Players and seating
+
+- Each player starts with **1 Field Guide, 10 Ships of a single color, and 1 unactivated
+  "Secret Nuclear Facilities" Espionage Card**.
+- **Player 1** is the player who has most recently been to outer space. If nobody has, it is the
+  player who most recently went there *by proxy* (a film, book, or game).
+- Play goes **counter-clockwise** from Player 1. Board layout: Player 1 upper right, Player 2
+  upper left, Player 3 lower left, Player 4 lower right.
+- With fewer than 4 players, set up bots for the empty seats (see [Bot Rules](#14-bot-rules)).
+
+### 3.2 Choosing Earth locations
+
+1. Players choose their starting Earth location in **reverse order**: Player 4, then 3, then 2,
+   then 1.
+2. Each Earth location produces **1 of each Resource, plus a 2nd of its specialty**. For example,
+   Earth WATER produces 2 Water and 1 each of Iron, Oxygen, and Fuel, so 5 Resources in all.
+3. After choosing:
+   - Place one of your Ships on that Earth location on the board. (This Ship counts toward your
+     10.)
+   - Put the Earth Token in front of you.
+   - Take that location's Resources as your **starting hand**.
+4. Once every player has an Earth location and starting Resources, place the Planets and begin.
+
+### 3.3 Placing the Planets
+
+The board is variable. There are two ways to set it up:
+
+- **New players:** if anyone is playing for the first time, use the suggested starting layout.
+  It is pictured in the printed rulebook but was not in this source. The layout is
+  approachable for new players and stops experienced players from running away with the game.
+- **Experienced players:** after Earth locations are chosen, players take turns choosing a planet
+  and placing it in its orbit until all planets are placed. This randomizes the board while
+  letting each player try to help themselves and hurt their opponents.
+
+---
+
+## 4. Victory Points
+
+**You win immediately at 10 VP**, which is when your 10th Ship is validly placed on the board.
+Ships (and VP) come from:
+
+| Source | VP each | Details |
+|---|---|---|
+| Earth location | 1 | Your starting Ship |
+| Colony | 1 | Inner: Mercury, Venus, Earth, Mars. Outer: Jupiter, Saturn, Uranus, Neptune, Pluto |
+| Research | 1 | 9 projects in 3 tiers |
+| Bonus Token | 1 | Farthest Out, Prestigious Universities, Central Intelligence |
+
+> The VP diagram is printed on the board and in the Field Guide. Your Earth Ship counts only
+> because winning means "all 10 Ships on the board."
+
+---
+
+## 5. Resources
+
+- There are four: **IRON, FUEL, WATER, OXYGEN**.
+- You spend them on Colonies, Research, and Espionage Cards.
+- Your Earth home base gives you a basic set of Resources every turn. Colonies give you more.
+
+---
+
+## 6. Colonies
+
+### 6.1 Benefits
+
+- **1 VP** each.
+- You **collect the Colony's Resource(s) every turn**.
+- You can **measure FUEL costs from any planet where you have a Ship**, and that includes every
+  planet where you have a Colony.
+
+### 6.2 Cost
+
+**Total cost = base cost + FUEL cost**
+
+- **Base cost (the same everywhere):** 1 IRON + 1 WATER + 2 OXYGEN.
+- **FUEL cost:** measured with the Ruler, **pip to pip**, from **any planet where you have a
+  Ship** to the target planet. See the Field Guide for full details.
+  - Between Inner Planets: **1 FUEL × distance**.
+  - **To or from an Outer Planet: 2 FUEL × distance.**
+  - **Building on a planet where you already have a Colony: distance 0, so no FUEL.**
+
+Examples:
+
+| From → To | Distance | Rate | FUEL |
+|---|---|---|---|
+| Mars → Venus (Inner) | 3 | ×1 | 3 |
+| Mars → Jupiter (Outer) | 5 | ×2 | 10 |
+
+### 6.3 Building
+
+1. Pay the base cost plus the FUEL cost.
+2. Place one of your Ships on that Colony marker on the board.
+3. Take that Colony Token and put it in front of you. It shows what you collect each turn.
+
+### 6.4 Colony production
+
+| Planet | Colony markers (Resource each produces) |
+|---|---|
+| Mercury | Iron, Fuel |
+| Venus | Iron, Oxygen |
+| Earth | The 4 starting Earth locations (2 of the specialty + 1 of each other) |
+| Mars | Iron, Water |
+| Jupiter | Oxygen, Water, Fuel, Fuel |
+| Saturn | Oxygen, Water, Iron |
+| Uranus | Oxygen, Fuel, Fuel |
+| Neptune | *Not in source. See the board's Colonies chart and the Colony Tokens* |
+| Pluto | *Not in source. See the board's Colonies chart and the Colony Tokens* |
+
+### 6.5 Monopoly
+
+- If you control **every Colony on a planet**, you have a **Monopoly**, and those Colonies
+  produce **double Resources**.
+- When you get a Monopoly, flip that planet's Colony Tokens right away. The back reminds you to
+  collect double for as long as the Monopoly lasts.
+
+---
+
+## 7. Research
+
+- Each Research is worth **1 VP** and gives a **special ability**.
+- There are 3 tiers, priced by how strong they are. Costs and powers are in the Field Guide.
+- **You can buy any Research in any order**, from any tier, as long as you can afford it and
+  nobody else owns it. Each Research has only one owner.
+
+| Tier | Research |
+|---|---|
+| 1 | X-Large Hadron Collider · Silver Shield Initiative · International Friendship Station |
+| 2 | Y.E.T.I. Institute · Lunar Outpost · Superspy Academy |
+| 3 | Executive Privilege · Ganymede Station · Optimized Shipping Lanes |
+
+**Buying:** pay the cost, place one of your Ships on that Research's spot on the board, and take
+its Research Token. The token reminds you of your power.
+
+Powers mentioned in the source (the rest are only in the Field Guide):
+
+- **Executive Privilege:** "You may activate ESPIONAGE CARDS on the same turn you acquire them."
+- **Silver Shield Initiative:** protects your Resource Cards and Espionage Cards from being
+  stolen. This comes from the bot notes.
+- **International Friendship Station:** lets its owner use a stockpiled Nuke to defend
+  themselves. This comes from the bot notes.
+
+---
+
+## 8. Espionage Cards
+
+- **Buying:** pay the cost listed in the Field Guide and draw the top card of the deck.
+- **When you can use one:**
+  - Only **during your own turn**.
+  - Only after it has been **in your hand for at least 1 full round**. Executive Privilege
+    removes this wait.
+- **Activating:** pay the **activation cost** in the card's upper-left corner and do what the
+  card says.
+- **Single use.** After activating it, put it in **your own personal discard pile**. These
+  discard piles are used by the Central Intelligence bonus and by Reverse Engineering.
+
+Card effects mentioned in the source:
+
+- **Hack the Planet** (activation cost: 2 IRON): "For the rest of your turn, you may use the
+  powers of every RESEARCH currently owned by all players."
+- **Secret Nuclear Facilities:** "Add one TACTICAL NUKE to your stockpile."
+- The other cards' effects for human players (Double Agents, Reverse Engineering, Stowaway
+  Drones, Insider Trading, "Misplaced" Shipments) are printed on the cards and were not in the
+  source. Their **bot** versions are in [14.4](#144-bot-espionage-cards).
+
+---
+
+## 9. Tactical Nukes
+
+- **Effect:** destroy another player's **Colony or Research**.
+- **When you nuke:**
+  - The Nuke goes back to The Bank.
+  - The nuked Colony or Research goes back to The Bank, where other players can buy it on their
+    turns.
+  - The destroyed Ship goes back to its owner.
+- **When you can use one:** only on your own turn, **as soon as you have it** (no waiting), and
+  **it costs nothing to launch**. A new Nuke is fully fueled and ready.
+- **How you get them:**
+  - The "Secret Nuclear Facilities" Espionage Card.
+  - Trading with other players.
+  - **You cannot buy them from The Bank.**
+- **Protected by treaty:** your **starting Earth base can't be nuked or traded**. Every other
+  Colony and every Research can be nuked.
+
+---
+
+## 10. Bonus Tokens
+
+There are 3 Bonus Tokens, each worth **+1 VP**.
+
+| Token | Condition | Who gets it first | When it moves |
+|---|---|---|---|
+| **Farthest Out** | Colony farthest from the sun | First player to build a Colony **outside the asteroid belt** (Outer Planets) | To whoever currently has a Colony on the planet **farthest from the sun** |
+| **Prestigious Universities** | Most Research (**2 or more**) | First player to own **2 Research** | To whoever currently has the **most Research** |
+| **Central Intelligence** | Most Espionage Cards used (**3 or more**) | First player to **activate 3** Espionage Cards | To whoever has **activated the most** Espionage Cards |
+
+- **Ties:** the player who got there first keeps the token.
+- **Earning one:** place one of your Ships on that token's marker on the board and take the token.
+- **Losing one:** if another player beats your count, take your Ship off the marker and give them
+  the token. They then place their own Ship.
+- Bonus Tokens **can't be nuked or traded**. You have to earn them.
+
+---
+
+## 11. The Bank
+
+The Bank holds all the cards.
+
+- You draw Resource Cards from The Bank.
+- You buy Colonies, Research, and Espionage Cards from The Bank.
+- Nuked Colonies, nuked Research, and used Nukes go back to The Bank. Other players can then
+  buy those Colonies and Research.
+- **Trading with The Bank:** **3:1**. Trade 3 of one Resource for 1 Resource of your choice.
+
+---
+
+## 12. Trading
+
+- **Everything can be traded except your starting Earth base and Bonus Tokens.** That includes
+  Resources, Colonies, Research, Espionage Cards, Tactical Nukes, and even promises and threats.
+  The only limits are your imagination and what the other player agrees to.
+- You can **start trades only on your own turn**. You can quietly discuss future trades at any
+  time.
+
+---
+
+## 13. Playing a Round
+
+In a round, each of the 4 players takes **one turn**. When everyone has gone, the planets
+rotate. Rounds repeat until someone wins.
+
+### 13.1 Turn: Action Phase
+
+Take **as many actions as you want and can afford**, in any order. Check your Field Guide,
+Resources, Research, and Espionage Cards to see what you can do. Actions include:
+
+- Colonizing a planet
+- Buying Research or Espionage
+- Using an Espionage Card
+- Trading with other players or The Bank
+- Launching a Nuke
+
+You can **only take actions on your own turn**. Doing nothing is also a valid turn: just collect
+your Resources and get ready for bigger moves next round.
+
+### 13.2 Turn: Resource Gathering Phase
+
+- When you are done with actions, **collect all Resources from your Earth location and Colony
+  Tokens**. The tokens show what and how many to take.
+- Collecting Resources **ends your turn**. Play passes straight to the next player. The source
+  says "to the right"; see the note at the bottom.
+- You collect from Colonies and Monopolies you **gained this turn** too. If you got a Monopoly
+  this turn, flip those tokens and collect double.
+
+### 13.3 End of Round: Planet Rotation
+
+- After every player has had a turn, the round is over.
+- Players **rotate every planet 1 pip forward**, **counter-clockwise** (the way the board arrows
+  point).
+- When all planets have moved, the next round starts.
+
+### 13.4 First-turn expectations
+
+- Most players **can't build a Colony on their first turn**.
+- You can **always buy Espionage Cards** on your first turn.
+- You can **always buy Tier 1 Research** on your first turn, and **sometimes Tier 2**.
+
+### 13.5 Special Civility Rule: "Ready Player One"
+
+- Since Player 1 gets to go first, they must also **remind everyone to rotate the planets**
+  before the next round's actions start.
+- If Player 1 starts their turn before the planets have rotated, play stops. Player 1 must give a
+  **formal, heartfelt, grandiose apology** to the assembled stellar empires. Each other player
+  must then formally grant forgiveness (or refuse) before play continues.
+- Refusing forgiveness has **no penalty**, only shame. Either way, play continues once the
+  planets have moved.
+
+---
+
+## 14. Bot Rules
+
+The game needs 4 players to be competitive. If you have fewer, even just yourself, bots fill the
+empty seats.
+
+### 14.1 Bot setup
+
+- A bot can take **any empty seat** (Player 2, 3, or 4). **Player 1 is always a human**, picked
+  by the outer-space rule.
+- When it is a bot's turn to choose an Earth location, **pick one for it at random**. Place one of
+  its Ships there and give it that location's Resources as its starting hand.
+- Like humans, a bot starts with **1 unactivated "Secret Nuclear Facilities"** card.
+- **Bots never spend Resources.** They get Espionage, Colonies, and Research **for free**. They
+  hold Resources only so that players' Espionage Cards have something to steal.
+- A bot's **primary Resource** is its Earth location's specialty. Its **secondary Resources** are
+  the others, in the order shown on its Earth location.
+
+### 14.2 Bot turn: roll the die
+
+| Roll | Action |
+|---|---|
+| **1: Espionage** | Activate one of the bot's Espionage Cards, using the bot effects in [14.4](#144-bot-espionage-cards). If it has none it can activate, draw it an Espionage Card and leave it unactivated. |
+| **2: Research** | Place a bot Ship on the **first available Research, top of the list to bottom** (Tier 1 to Tier 3, in the order listed), and give it that Research Token. If no Research is available, **build a Colony** (rule 3). |
+| **3: Colony** | See below. |
+| **4: Espionage + Research** | Do rule 1, then rule 2. |
+| **5: Espionage + Colony** | Do rule 1, then rule 3. |
+| **6: Espionage + Roll Again** | Do rule 1, then roll again for another action. |
+
+**Rule 3 (Colony) in detail:**
+
+1. **Fill the Inner Planets first.** Place a bot Ship on the first available Colony of its
+   **primary** Resource and give it that Colony Token. If none is available, try its
+   **secondary** Resources in order.
+2. **When the Inner Planets are full**, colonize the **Outer Planets from Jupiter out to Pluto**
+   the same way: primary Resource first, then secondary Resources in order.
+3. If **no Inner or Outer Colonies** are available, build Research (rule 2). If no Research is
+   available either, do Espionage (rule 1).
+4. **Whenever a bot builds a Colony, add 1 Resource of that type to the bot's hand.**
+
+### 14.3 What bots do during the game
+
+- **Bonus Tokens:** bots compete for them like players and score the extra VP.
+- **Winning:** a bot **wins if it gets all its Ships on the board**. Keep track of how many it has
+  left.
+- **Research effects for bots:**
+  - **Silver Shield Initiative:** its Resource Cards and Espionage Cards **can't be stolen**.
+  - **International Friendship Station:** it **uses a stockpiled Nuke to defend itself**, if it
+    has one.
+  - **Executive Privilege:** whenever it **draws** an Espionage Card, it **activates it right
+    away**.
+
+### 14.4 Bot Espionage Cards
+
+Bots use these effects instead of the human ones:
+
+| Card | Bot effect |
+|---|---|
+| **"Misplaced" Shipments** | Steals **1 random Resource Card from each opponent**, other bots included. |
+| **Secret Nuclear Facilities** | Adds a Nuke to its stockpile (**max 1**). If it already has a Nuke, it **immediately uses the new one** to destroy a **random Research or Colony of the leading opponent**. The leading opponent is the other player or bot with the most points, chosen at random if tied. |
+| **Insider Trading** | Adds **1 of each of its secondary Resources** (from its Earth location) to its hand. |
+| **Reverse Engineering** | Picks the opponent whose **discard pile has the most used Espionage Cards** and copies a **random card** from that pile, using this table. If no opponent has discarded any, the bot **draws an Espionage Card**. |
+| **Hack the Planet** | Draws **2 Espionage Cards** and **activates the second one immediately**. |
+| **Stowaway Drones** | Builds a Colony as in rule 3, but **ignores the Inner/Outer order** and considers **only planets that are already occupied and still have open Colonies**. If there are none, it **draws an Espionage Card**. |
+| **Double Agents** | Steals a **random Espionage Card from the leading opponent**, or from the highest-ranked opponent who has one. If no opponent has one to steal, it **draws an Espionage Card**. |
+
+---
+
+## Missing from the source
+
+The RulesPal page points to the Field Guide, board, or printed rulebook for these but doesn't
+include them. You'll need them to implement the game:
+
+- **Research costs and powers.** Only Executive Privilege is quoted in full. Silver Shield and
+  International Friendship Station are only hinted at in the bot notes.
+- **Espionage Card purchase cost**, plus the **human effects and activation costs** of every card
+  except Hack the Planet (2 Iron) and Secret Nuclear Facilities.
+- **Colony markers on Neptune and Pluto**, and the full Colony layout behind the 21 Colony Tokens.
+- **The suggested new-player planet layout** (a diagram in the printed rulebook).
+- **Ruler and orbit geometry:** how many pips each orbit has and how distances are measured.
+- **The Field Guide's full FUEL cost details.**
+
+## Possible inconsistency in the source
+
+- Turns are said to go **counter-clockwise** (Player 1 upper right → Player 2 upper left →
+  Player 3 lower left → Player 4 lower right). But the Resource Gathering section says play passes
+  "to the next player to the **right**." Seen from above the board, counter-clockwise from the
+  upper right goes to the left. Follow the board arrows and the counter-clockwise rule.
