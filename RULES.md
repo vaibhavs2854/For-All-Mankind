@@ -74,15 +74,29 @@
 |---|---|---|
 | Mercury | Purple | Inner |
 | Venus | Orange and yellow | Inner |
-| Earth | Brown | Inner |
+| Earth | Green | Inner |
 | Mars | Red | Inner |
 | Jupiter | Grey-green | Outer |
 | Saturn | Orange with rings | Outer |
 | Uranus | Blue | Outer |
 | Neptune | Dark indigo | Outer |
-| Pluto | Pink | Outer |
+| Pluto | Cream | Outer |
 
 The asteroid belt separates the Inner Planets from the Outer Planets.
+
+### Board layout
+
+Confirmed against the physical board:
+
+- Each planet has its own **orbit**: a white circle around the sun with peg holes on it. The
+  planet piece sits in one peg and moves to the next peg each round.
+- **Pegs per orbit:** Mercury 3, Venus 5, Earth 7, Mars 10, Jupiter 14, Saturn 19, Uranus 25,
+  Neptune 32, Pluto 40.
+- The pegs are evenly spaced around each orbit. Orbits don't line up with each other.
+- **24 straight white spokes** run out from the sun every 15°. They line up with the numerals
+  I–XXIV around the rim. They're guide lines only.
+- The other markings around the edge of the board (the letter/number grid and the small planet
+  drawings) are decorative.
 
 ---
 
@@ -145,6 +159,8 @@ Ships (and VP) come from:
 
 - There are four: **IRON, FUEL, WATER, OXYGEN**.
 - You spend them on Colonies, Research, and Espionage Cards.
+- **Symbols on the board's Colonies chart:** Iron = black hexagon, Oxygen = olive circle,
+  Water = blue triangle, Fuel = red square.
 - Your Earth home base gives you a basic set of Resources every turn. Colonies give you more.
 
 ---
@@ -193,8 +209,11 @@ Examples:
 | Jupiter | Oxygen, Water, Fuel, Fuel |
 | Saturn | Oxygen, Water, Iron |
 | Uranus | Oxygen, Fuel, Fuel |
-| Neptune | *Not in source. See the board's Colonies chart and the Colony Tokens* |
-| Pluto | *Not in source. See the board's Colonies chart and the Colony Tokens* |
+| Neptune | Oxygen, Water, Fuel |
+| Pluto | Iron, Water |
+
+Neptune and Pluto come from the board's Colonies chart. In total that's 25 markers: 21 Colony
+Tokens plus the 4 Earth locations.
 
 ### 6.5 Monopoly
 
@@ -442,9 +461,10 @@ include them. You'll need them to implement the game:
   International Friendship Station are only hinted at in the bot notes.
 - **Espionage Card purchase cost**, plus the **human effects and activation costs** of every card
   except Hack the Planet (2 Iron) and Secret Nuclear Facilities.
-- **Colony markers on Neptune and Pluto**, and the full Colony layout behind the 21 Colony Tokens.
 - **The suggested new-player planet layout** (a diagram in the printed rulebook).
-- **Ruler and orbit geometry:** how many pips each orbit has and how distances are measured.
+- **Ruler mapping:** the Ruler has two identical 1–5 scales. How a straight-line distance on the
+  board converts to a Ruler number is still to be confirmed with someone who owns the game.
+  Peg counts are known (see [Board layout](#board-layout)).
 - **The Field Guide's full FUEL cost details.**
 
 ## Possible inconsistency in the source

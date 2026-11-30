@@ -3,15 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Race to 21</title>
+  <title>Vaibhav's Game Room</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header>
-    <h1>Race to 21</h1>
+    <h1>Vaibhav's Game Room</h1>
     <span id="status" class="status">connecting…</span>
   </header>
 
+  <!-- For All Mankind game screen (design sketch, no functionality yet).
+       Hidden until the game starts; client.js render() shows it.
+         board-area  : the board (board.js) + Bonuses/Research/Colonies panels
+         player-bar  : your cards, actions, End turn (hud.js)
+         sidebar     : players, bank, log (hud.js) -->
+  <div id="game-screen" hidden>
+    <div id="board-area">
+      <svg id="board-svg" viewBox="-800 -800 1600 1600" role="img" aria-label="Solar system board"></svg>
+      <div id="board-panels" class="board-panels"></div>
+    </div>
+    <div id="player-bar"></div>
+    <aside id="sidebar"></aside>
+  </div>
+
+  <h2 id="legacy-title" class="legacy-title" hidden>Race to 21 (test game)</h2>
   <p id="error" class="error" hidden></p>
 
   <!-- Lobby: shown until we're in a room -->
@@ -50,5 +65,7 @@
   <!-- Served automatically by the Socket.IO server -->
   <script src="/socket.io/socket.io.js"></script>
   <script src="/client.js"></script>
+  <script type="module" src="/board.js"></script>
+  <script type="module" src="/hud.js"></script>
 </body>
 </html>

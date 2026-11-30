@@ -1,0 +1,317 @@
+// Draws the For All Mankind board.
+//
+// Two parts:
+//   1. The orbit disc: an <svg> built from ORBITS (circles, pegs, planets).
+//   2. The side panels: plain HTML for Bonuses, Research, and Colonies.
+//
+// Drawing is split the same way the server will split state:
+//   initBoard()           draws everything printed on the board (once)
+//   renderBoardState(s)   draws what moves: planet positions and ships
+// Right now renderBoardState gets DEMO_STATE. Later client.js will call it with
+// the state the server sends.
+
+import {
+  RESOURCES, ORBITS, ASTEROID_BELT, DISC_RADIUS, SUN_RADIUS, SPOKES,
+  COLONIES, RESEARCH, BONUSES, PLAYER_COLORS,
+} from './board-data.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+
+// Planet positions (peg index per orbit) copied from the photo, plus a few
+// ships so the slots have something to show. Placeholder only.
+const DEMO_STATE = {
+  planets: { mercury: 2, venus: 3, earth: 1, mars: 4, jupiter: 13, saturn: 5, uranus: 13, neptune: 4, pluto: 27 },
+  // slot id -> player index (color)
+  ships: {
+    'bonus:farthestOut': 0,
+    'research:silverShield': 3,
+    'research:lunar': 1,
+    'colony:earth:0': 2,
+    'colony:earth:1': 1,
+    'colony:earth:2': 3,
+    'colony:earth:3': 0,
+    'colony:mars:0': 1,
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+// Build an element in one call: el('circle', { r: 5 }, child1, child2).
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  node.append(...children);
+  return node;
+}
+
+function html(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  node.append(...children);
+  return node;
+}
+
+// Polar -> SVG coordinates. Angles are degrees counter-clockwise from 3 o'clock
+// (the usual math convention). SVG's y axis points DOWN, hence the minus sign.
+function polar(r, deg) {
+  const a = (deg * Math.PI) / 180;
+  return [r * Math.cos(a), -r * Math.sin(a)];
+}
+
+const pegAngle = (orbit, i) => orbit.offset + (i * 360) / orbit.pegs;
+
+// Deterministic random numbers, so the stars are in the same place on every load.
+function seededRandom(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII',
+  'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII', 'XXIV'];
+
+// ---------------------------------------------------------------------------
+// 1. The orbit disc
+// ---------------------------------------------------------------------------
+
+function drawDisc(svg) {
+  const rand = seededRandom(42);
+
+  svg.append(
+    el('defs', {},
+      // White highlight laid over each planet to make it look round.
+      el('radialGradient', { id: 'shine', cx: '35%', cy: '30%', r: '70%' },
+        el('stop', { offset: '0%', 'stop-color': '#fff', 'stop-opacity': '0.75' }),
+        el('stop', { offset: '45%', 'stop-color': '#fff', 'stop-opacity': '0' }),
+        el('stop', { offset: '100%', 'stop-color': '#000', 'stop-opacity': '0.35' })),
+      el('marker', { id: 'arrowhead', viewBox: '0 0 10 10', refX: '5', refY: '5', markerWidth: '5', markerHeight: '5', orient: 'auto-start-reverse' },
+        el('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#5d6b73' }))),
+  );
+
+  // Paper, the cream ring, and the dark disc.
+  svg.append(
+    el('rect', { x: -800, y: -800, width: 1600, height: 1600, fill: '#dfe5e8' }),
+    el('circle', { r: 770, fill: '#f3ede0', stroke: '#c8c0ad', 'stroke-width': 3 }),
+    el('circle', { r: DISC_RADIUS, fill: '#1f2534' }),
+  );
+
+  // Roman numerals I-XXIV around the rim. XIX sits at 3 o'clock and the
+  // numbers increase clockwise, matching the photo.
+  const numerals = el('g', { class: 'numerals' });
+  ROMAN.forEach((label, i) => {
+    const deg = (19 - (i + 1)) * 15;
+    const [x, y] = polar(722, deg);
+    numerals.append(el('text', { x, y, transform: `rotate(${90 - deg} ${x} ${y})` }, label));
+  });
+  svg.append(numerals);
+
+  // Counter-clockwise arrows in the four corners (the direction of play and rotation).
+  for (const centre of [45, 135, 225, 315]) {
+    const [x1, y1] = polar(860, centre - 12);
+    const [x2, y2] = polar(860, centre + 12);
+    svg.append(el('path', {
+      d: `M${x1},${y1} A860,860 0 0 0 ${x2},${y2}`,
+      fill: 'none', stroke: '#5d6b73', 'stroke-width': 6, 'marker-end': 'url(#arrowhead)',
+    }));
+  }
+
+  // Background stars, then the dense asteroid belt.
+  const stars = el('g', { fill: '#fff' });
+  for (let i = 0; i < 260; i++) {
+    const [x, y] = polar(SUN_RADIUS + 10 + rand() * (DISC_RADIUS - SUN_RADIUS - 16), rand() * 360);
+    stars.append(el('circle', { cx: x, cy: y, r: 0.8 + rand() * 1.6, opacity: 0.35 + rand() * 0.5 }));
+  }
+  for (let i = 0; i < 1100; i++) {
+    const { rIn, rOut } = ASTEROID_BELT;
+    const r = rIn + 4 + (rand() + rand()) / 2 * (rOut - rIn - 8); // bunch towards the middle
+    const [x, y] = polar(r, rand() * 360);
+    stars.append(el('circle', { cx: x, cy: y, r: 0.6 + rand() * 1.5, opacity: 0.5 + rand() * 0.5 }));
+  }
+  svg.append(stars);
+
+  // White guide lines: 24 straight spokes and one circle per orbit.
+  const lines = el('g', { stroke: '#e8ecf2', 'stroke-opacity': 0.8, fill: 'none', 'stroke-width': 1.6 });
+  for (let i = 0; i < SPOKES; i++) {
+    const [x1, y1] = polar(SUN_RADIUS, (i * 360) / SPOKES);
+    const [x2, y2] = polar(DISC_RADIUS, (i * 360) / SPOKES);
+    lines.append(el('line', { x1, y1, x2, y2 }));
+  }
+  for (const orbit of ORBITS) lines.append(el('circle', { r: orbit.r }));
+
+  // Peg holes sit on the orbit circles.
+  const pegs = el('g', { class: 'pegs' });
+  for (const orbit of ORBITS) {
+    for (let i = 0; i < orbit.pegs; i++) {
+      const [x, y] = polar(orbit.r, pegAngle(orbit, i));
+      pegs.append(el('circle', { cx: x, cy: y, r: 7.5, class: 'peg', 'data-orbit': orbit.id, 'data-peg': i }));
+    }
+  }
+  svg.append(lines, pegs);
+
+  drawOrbitLabels(svg);
+
+  // The sun: a pale disc with rays.
+  const sun = el('g', {}, el('circle', { r: SUN_RADIUS, fill: '#f3e4b5' }));
+  for (let deg = 0; deg < 360; deg += 15) {
+    const [x1, y1] = polar(7, deg);
+    const [x2, y2] = polar(SUN_RADIUS - 2, deg);
+    sun.append(el('line', { x1, y1, x2, y2, stroke: '#b9a874', 'stroke-width': 1.2 }));
+  }
+  svg.append(sun);
+
+  // Planets and ships get drawn into this layer by renderBoardState.
+  svg.append(el('g', { id: 'planet-layer' }));
+}
+
+// Orbit names, each just outside its circle, twice: upper-left and lower-right
+// like the board. Text follows an arc via <textPath>. Pluto's sits out on the
+// cream rim, so it's drawn dark.
+function drawOrbitLabels(svg) {
+  const labels = el('g', { class: 'orbit-labels' });
+  const defs = svg.querySelector('defs');
+  for (const orbit of ORBITS) {
+    // Smaller text on Mercury so the name fits along its short arc.
+    const size = Math.min(20, orbit.r * 0.24);
+    // Upper copy: arc runs clockwise on screen, so letters stand upright with
+    // their feet on the path. Put the path just outside the circle.
+    // Lower copy: arc runs counter-clockwise, so letters hang towards the
+    // centre. Put the path a letter-height further out.
+    // If the label wouldn't fit inside the dark disc (Pluto), move it out onto the rim.
+    const base = orbit.r + 9 + size > DISC_RADIUS ? DISC_RADIUS + 7 : orbit.r + 9;
+    for (const [suffix, centre, sweep, gap] of [['up', 128, 1, 0], ['down', 308, 0, size * 0.75]]) {
+      const r = base + gap;
+      const span = 70;
+      const from = sweep ? centre + span : centre - span;
+      const to = sweep ? centre - span : centre + span;
+      const [x1, y1] = polar(r, from);
+      const [x2, y2] = polar(r, to);
+      const id = `orbit-path-${orbit.id}-${suffix}`;
+      defs.append(el('path', { id, d: `M${x1},${y1} A${r},${r} 0 0 ${sweep} ${x2},${y2}` }));
+      labels.append(el('text', { 'font-size': size, class: r > DISC_RADIUS ? 'on-rim' : '' },
+        el('textPath', { href: `#${id}`, startOffset: '50%', 'text-anchor': 'middle' }, orbit.name.toUpperCase())));
+    }
+  }
+  svg.append(labels);
+}
+
+function drawPlanets(planets) {
+  const layer = document.getElementById('planet-layer');
+  layer.replaceChildren();
+  for (const orbit of ORBITS) {
+    const peg = planets[orbit.id];
+    if (peg === undefined) continue;
+    const [x, y] = polar(orbit.r, pegAngle(orbit, peg));
+    const r = orbit.id === 'mercury' ? 17 : 22;
+    const g = el('g', { class: 'planet', transform: `translate(${x} ${y})` }, el('title', {}, `${orbit.name} (peg ${peg})`));
+    if (orbit.rings) {
+      g.append(el('ellipse', { rx: r * 1.7, ry: r * 0.55, fill: 'none', stroke: '#c99a1d', 'stroke-width': 5, transform: 'rotate(-20)' }));
+    }
+    g.append(
+      el('circle', { r, fill: orbit.color }),
+      el('circle', { r, fill: 'url(#shine)' }),
+    );
+    layer.append(g);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Side panels (HTML)
+// ---------------------------------------------------------------------------
+
+// A resource symbol: coloured disc with a white outline shape, as on the chart.
+export function resourceIcon(type, px = 30) {
+  const { color, shape, label } = RESOURCES[type];
+  const shapes = {
+    circle: el('circle', { r: 5 }),
+    square: el('rect', { x: -4.6, y: -4.6, width: 9.2, height: 9.2 }),
+    triangle: el('path', { d: 'M0,-5.8 L5.2,3.6 L-5.2,3.6 Z' }),
+    hexagon: el('path', { d: 'M5.4,0 L2.7,4.7 L-2.7,4.7 L-5.4,0 L-2.7,-4.7 L2.7,-4.7 Z' }),
+  };
+  return el('svg', { viewBox: '-10 -10 20 20', width: px, height: px, class: 'res-icon', role: 'img', 'aria-label': label },
+    el('title', {}, label),
+    el('circle', { r: 9.5, fill: color }),
+    el('g', { fill: 'none', stroke: '#fff', 'stroke-width': 1.4 }, shapes[shape]));
+}
+
+// A slot that a ship can sit on. `inner` is what's printed underneath it.
+function slot(id, inner = '') {
+  return html('span', { class: 'slot', 'data-slot': id }, inner);
+}
+
+// Panels and their sub-groups get a --rows count, which CSS uses as the
+// flex-grow value. Every row then ends up the same height, and the three
+// panels together exactly fill the board's height.
+function panel(className, label, rows, ...children) {
+  return html('div', { class: `panel ${className}`, style: `--rows: ${rows}` },
+    html('div', { class: 'panel-label' }, label),
+    html('div', { class: 'panel-body' }, ...children));
+}
+
+function subgroup(label, rows) {
+  return html('div', { class: 'subgroup', style: `--rows: ${rows.length}` },
+    html('div', { class: 'sub-label' }, label),
+    html('div', { class: 'subgroup-rows' }, ...rows));
+}
+
+function drawPanels(container) {
+  const bonuses = panel('bonuses', 'Bonuses', BONUSES.length,
+    ...BONUSES.map((b) => html('div', { class: 'panel-row' }, slot(`bonus:${b.id}`), html('span', { class: 'row-name' }, b.name))));
+
+  const research = panel('research', 'Research', RESEARCH.flatMap((t) => t.items).length,
+    ...RESEARCH.map(({ tier, items }) =>
+      subgroup(`Tier ${tier}`, items.map((r) =>
+        html('div', { class: 'panel-row' }, slot(`research:${r.id}`), html('span', { class: 'row-name' }, r.name))))));
+
+  const colonyRow = (orbit) => {
+    const slots = COLONIES[orbit.id].map((res, i) => {
+      const s = slot(`colony:${orbit.id}:${i}`, resourceIcon(res));
+      if (orbit.id === 'earth') {
+        s.classList.add('earth');
+        s.title = `Earth ${RESOURCES[res].label}: 2 ${RESOURCES[res].label} + 1 of each other resource`;
+      }
+      return s;
+    });
+    return html('div', { class: 'panel-row' }, html('span', { class: 'row-name planet-name' }, orbit.name), html('span', { class: 'slots' }, ...slots));
+  };
+  const colonies = panel('colonies', 'Colonies', ORBITS.length,
+    subgroup('Inner colonies', ORBITS.filter((o) => o.group === 'inner').map(colonyRow)),
+    subgroup('Outer colonies', ORBITS.filter((o) => o.group === 'outer').map(colonyRow)));
+
+  container.replaceChildren(bonuses, research, colonies);
+}
+
+// A little ship silhouette, nose pointing up-right.
+export function shipIcon(color) {
+  return el('svg', { viewBox: '-12 -12 24 24', class: 'ship' },
+    el('g', { transform: 'rotate(45)', fill: color, stroke: '#111', 'stroke-width': 0.9, 'stroke-linejoin': 'round' },
+      el('path', { d: 'M0,-11 C3,-7 3.5,-2 3.2,4 L7.5,8 L7.5,10 L2.5,8.5 L0,10.5 L-2.5,8.5 L-7.5,10 L-7.5,8 L-3.2,4 C-3.5,-2 -3,-7 0,-11 Z' })));
+}
+
+function drawShips(ships) {
+  for (const old of document.querySelectorAll('.board-panels .ship')) old.remove();
+  for (const [slotId, player] of Object.entries(ships)) {
+    document.querySelector(`[data-slot="${slotId}"]`)?.append(shipIcon(PLAYER_COLORS[player]));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+export function initBoard() {
+  drawDisc(document.getElementById('board-svg'));
+  drawPanels(document.getElementById('board-panels'));
+}
+
+export function renderBoardState({ planets = {}, ships = {} }) {
+  drawPlanets(planets);
+  drawShips(ships);
+}
+
+initBoard();
+renderBoardState(DEMO_STATE);

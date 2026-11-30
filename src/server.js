@@ -33,6 +33,9 @@ const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data', 'rooms');
 const STATIC_FILES = {
   '/client.js': ['client.js', 'text/javascript'],
   '/style.css': ['style.css', 'text/css'],
+  '/board.js': ['board.js', 'text/javascript'],
+  '/board-data.js': ['board-data.js', 'text/javascript'],
+  '/hud.js': ['hud.js', 'text/javascript'],
 };
 
 function serveFile(res, file, type) {

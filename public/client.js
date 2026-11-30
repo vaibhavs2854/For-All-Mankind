@@ -79,8 +79,14 @@ $('copy').onclick = () => navigator.clipboard.writeText($('share-link').value);
 // simpler than updating individual pieces, and it can't drift out of sync.
 
 function render() {
+  // Which screen? No room = home page. In a room but no game yet = waiting
+  // room. Game started = the board (with the Race to 21 test game below it).
+  const inGame = Boolean(view?.game);
   $('lobby').hidden = Boolean(view);
   $('room').hidden = !view;
+  $('game-screen').hidden = !inGame;
+  $('legacy-title').hidden = !inGame;
+  document.body.classList.toggle('in-game', inGame); // full-width layout (style.css)
   if (!view) return;
   hideError();
 
