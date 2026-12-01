@@ -22,6 +22,7 @@ import {
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
+const SHARED_DIR = path.join(ROOT, 'shared');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data', 'rooms');
 
 // ---------------------------------------------------------------------------
@@ -31,15 +32,15 @@ const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data', 'rooms');
 // script at /socket.io/socket.io.js automatically.
 // ---------------------------------------------------------------------------
 const STATIC_FILES = {
-  '/client.js': ['client.js', 'text/javascript'],
-  '/style.css': ['style.css', 'text/css'],
-  '/board.js': ['board.js', 'text/javascript'],
-  '/board-data.js': ['board-data.js', 'text/javascript'],
-  '/hud.js': ['hud.js', 'text/javascript'],
+  '/client.js': [path.join(PUBLIC_DIR, 'client.js'), 'text/javascript'],
+  '/style.css': [path.join(PUBLIC_DIR, 'style.css'), 'text/css'],
+  '/board.js': [path.join(PUBLIC_DIR, 'board.js'), 'text/javascript'],
+  '/shared/board-data.js': [path.join(SHARED_DIR, 'board-data.js'), 'text/javascript'],
+  '/hud.js': [path.join(PUBLIC_DIR, 'hud.js'), 'text/javascript'],
 };
 
 function serveFile(res, file, type) {
-  fs.readFile(path.join(PUBLIC_DIR, file), (err, body) => {
+  fs.readFile(file, (err, body) => {
     if (err) {
       res.writeHead(500).end('Server error');
       return;
@@ -54,7 +55,7 @@ const httpServer = http.createServer((req, res) => {
   if (STATIC_FILES[pathname]) return serveFile(res, ...STATIC_FILES[pathname]);
   // "/" and "/room/ABCD" both load the same page; client.js reads the URL.
   if (pathname === '/' || /^\/room\/[A-Z]{4}$/i.test(pathname)) {
-    return serveFile(res, 'index.html', 'text/html');
+    return serveFile(res, path.join(PUBLIC_DIR, 'index.html'), 'text/html');
   }
   res.writeHead(404).end('Not found');
 });

@@ -13,7 +13,7 @@
 import {
   RESOURCES, ORBITS, ASTEROID_BELT, DISC_RADIUS, SUN_RADIUS, SPOKES,
   COLONIES, RESEARCH, BONUSES, PLAYER_COLORS,
-} from './board-data.js';
+} from '/shared/board-data.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 

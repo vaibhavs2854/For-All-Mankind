@@ -7,7 +7,7 @@
 // nothing yet. Later, renderHud() will be called with the state the server
 // sends (and only YOUR hand will be visible to you: other players are counts).
 
-import { RESOURCES, PLAYER_COLORS } from './board-data.js';
+import { RESOURCES, PLAYER_COLORS } from '/shared/board-data.js';
 import { resourceIcon, shipIcon } from './board.js';
 
 const RESOURCE_ORDER = ['iron', 'oxygen', 'water', 'fuel'];

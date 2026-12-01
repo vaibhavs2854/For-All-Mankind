@@ -1,0 +1,286 @@
+# For All Mankind: implementation steps
+
+Tick boxes as you go. Section numbers like §6.2 point to RULES.md.
+Rough order: groups 0–2 first (data and state), then build the turn loop (3–4) and get it
+playable end to end before adding the actions, cards and bots one at a time.
+
+---
+
+## Already done
+- [x] Hosting MVP: rooms, tokens, reconnection, saving to JSON, Cloudflare tunnel
+- [x] Static board design (board.js, board-data.js)
+- [x] HUD design sketch: player bar, players, bank, log (hud.js)
+
+---
+
+## 0. Missing information (needed before some tasks)
+- [ ] Ruler mapping: how a distance between two pegs converts to a Ruler number 1–5 (ask friend)
+- [ ] Full FUEL cost details from the Field Guide (§6.2)
+- [ ] Research costs, all 9 (§7)
+- [ ] Research powers, all 9 (only Executive Privilege is quoted in full)
+- [ ] Espionage card purchase cost (§8)
+- [ ] Human effect and activation cost of each Espionage card
+  - [ ] Double Agents
+  - [ ] Reverse Engineering
+  - [ ] Stowaway Drones
+  - [ ] Insider Trading
+  - [ ] "Misplaced" Shipments
+  - [ ] Secret Nuclear Facilities (effect known, check activation cost)
+- [ ] Suggested new-player planet layout (§3.3)
+- [ ] House-rule decisions (the rules don't cover these)
+  - [ ] What happens when the Bank runs out of a resource? (pay out what's left / nothing)
+  - [ ] What happens when the Espionage deck runs out? (reshuffle discards? stop selling?)
+  - [ ] Nuke supply is 12: can Secret Nuclear Facilities fail if none are left?
+  - [ ] Do we enforce turn order counter-clockwise by seat (§3.1 vs the "to the right" note)?
+  - [ ] Timer or no timer per turn?
+
+---
+
+## 1. Game data (constants)
+- [ ] Move `public/board-data.js` somewhere both server and client can import it
+      (e.g. `shared/`) and serve it to the browser
+- [ ] Component counts: 25 of each resource, 12 nukes, 10 ships per player (§2)
+- [ ] Espionage deck makeup: 44 cards by type (§2)
+- [ ] Earth locations: 4 specialties, each producing 2 of its specialty + 1 of each other (§3.2)
+- [ ] Colony markers per planet (already in `COLONIES`), inner/outer groups (§6.4)
+- [ ] Research list with tier, cost and power (fill in once known)
+- [ ] Bonus tokens and their conditions (§10)
+- [ ] Constants: `WIN_VP = 10`, `BANK_TRADE_RATE = 3`, colony base cost
+      1 Iron + 1 Water + 2 Oxygen (§6.2)
+
+---
+
+## 2. Game state model (`src/rules.js` or a new `src/game/`)
+- [ ] Design the state shape and write it down at the top of the file
+  - [ ] `phase`: setup-earth / setup-planets / playing / finished
+  - [ ] `seats`: player id or bot, colour, seat number 1–4
+  - [ ] `round`, `currentSeat`
+  - [ ] `planets`: peg index per orbit
+  - [ ] `board`: who owns each colony slot, research slot, bonus slot, Earth slot
+  - [ ] Per player: hand (4 resources), espionage cards (with round acquired), nukes,
+        discard pile, ships left, activated-espionage count
+  - [ ] `bank`: resources, nukes; espionage deck (shuffled, hidden)
+  - [ ] `log`: list of entries
+  - [ ] `pendingTrade` (see §12)
+  - [ ] Seeded RNG state, so shuffles and dice are reproducible and testable
+- [ ] `createInitialState(seats, options)` that builds a fresh game
+- [ ] Derived helpers (pure functions, no stored copies)
+  - [ ] `vpOf(state, player)`: ships on the board
+  - [ ] `coloniesOf`, `researchOf`, `planetsWithShips`
+  - [ ] `hasMonopoly(state, player, planet)`
+  - [ ] `productionOf(state, player)`: Earth + colonies, doubled for monopolies
+- [ ] `getPlayerView(state, playerId)`: hide other hands (counts only), hide the deck order,
+      hide which espionage cards others hold
+
+---
+
+## 3. Setup phase
+- [ ] Seating
+  - [ ] Host picks Player 1 (the outer-space rule is for humans to decide) or pick at random
+  - [ ] Fill empty seats up to 4 with bots; Player 1 is always human (§14.1)
+  - [ ] Assign colours and board corners (P1 upper right, P2 upper left, P3 lower left,
+        P4 lower right)
+- [ ] Choosing Earth locations, in reverse order: P4, P3, P2, P1 (§3.2)
+  - [ ] Move: `chooseEarth(location)`, only if it's your pick and the spot is free
+  - [ ] Bots pick at random
+  - [ ] Place a ship on the Earth slot, give the starting hand (5 resources from the bank)
+- [ ] Each player gets 1 unactivated Secret Nuclear Facilities card from the deck
+- [ ] Placing the planets (§3.3)
+  - [ ] Option A: new-player layout (fixed positions)
+  - [ ] Option B: draft, where players take turns choosing a planet and its peg
+    - [ ] Move: `placePlanet(planet, peg)`
+    - [ ] Bot draft behaviour (random?)
+  - [ ] Host chooses A or B when starting the game
+- [ ] Shuffle the Espionage deck
+- [ ] Switch to the `playing` phase, Player 1's turn, round 1
+
+---
+
+## 4. Turn and round loop (§13)
+- [ ] Only the current player may act (everything else is rejected)
+- [ ] Action phase: any number of actions in any order (group 6)
+- [ ] `endTurn` move
+  - [ ] Resource gathering: pay out Earth + colony production from the bank (§13.2)
+    - [ ] Include colonies and monopolies gained this turn
+    - [ ] Monopoly doubles that planet's colonies (§6.5)
+  - [ ] Advance to the next seat counter-clockwise
+- [ ] End of round, after seat 4
+  - [ ] Rotate every planet 1 peg forward, counter-clockwise (§13.3)
+  - [ ] `round += 1`
+  - [ ] Espionage cards held for a full round become usable (§8)
+- [ ] Bots take their turn automatically when it's their seat (group 10)
+- [ ] Optional: "Ready Player One" apology joke (§13.5), e.g. a button or log message
+
+---
+
+## 5. Distance and fuel cost (§6.2)
+- [ ] Peg → board position (angle and radius), shared with board.js
+- [ ] Distance between two planets in Ruler units (needs the mapping from group 0)
+- [ ] Fuel cost for building on a target planet
+  - [ ] Try every planet where the player has a ship; use the cheapest
+  - [ ] ×1 between two Inner planets, ×2 if either end is Outer
+  - [ ] 0 if the player already has a colony on the target planet
+  - [ ] Does the Earth ship count as "a ship on Earth"? (check, probably yes)
+- [ ] Unit tests with the rulebook examples: Mars → Venus = 3 fuel, Mars → Jupiter = 10 fuel
+
+---
+
+## 6. Actions (each is a move: validate, then update state; throws if illegal)
+- [ ] Build colony (§6.3)
+  - [ ] Slot is free; player has ships left; can pay base cost + fuel cost
+  - [ ] Pay the bank, place the ship
+  - [ ] Check for a new monopoly
+  - [ ] Check bonus tokens (Farthest Out)
+  - [ ] Check for a win
+- [ ] Buy research (§7)
+  - [ ] Unowned, affordable, any tier in any order
+  - [ ] Pay, place the ship
+  - [ ] Check bonus tokens (Prestigious Universities)
+  - [ ] Check for a win
+- [ ] Buy espionage card (§8)
+  - [ ] Pay, draw the top card, record the round it was acquired
+- [ ] Activate espionage card (§8)
+  - [ ] Only your turn; held at least 1 full round (unless Executive Privilege)
+  - [ ] Pay the activation cost, apply the effect (group 7), move it to your discard pile
+  - [ ] Increment activated count; check bonus tokens (Central Intelligence)
+- [ ] Launch nuke (§9)
+  - [ ] Have a nuke; no cost; usable as soon as you have it
+  - [ ] Target any other player's colony or research, never an Earth base
+  - [ ] Nuke goes back to the bank; the slot becomes free again; the ship returns to its owner
+  - [ ] Defender's International Friendship Station can block it (needs the exact rule)
+  - [ ] Undo monopolies; re-check bonus tokens (the target may lose Farthest Out / Universities)
+- [ ] Trade with the bank: 3 of one resource → 1 of any other (§11)
+- [ ] Trade with players (§12)
+  - [ ] Only the current player can start a trade
+  - [ ] Offer: any mix of resources, espionage cards, nukes, colonies, research,
+        on either side. Not Earth bases or bonus tokens
+  - [ ] Target player accepts / rejects; current player can cancel
+  - [ ] Both sides must still own what they offered when it's accepted
+  - [ ] Transfer items; colony/research ships swap colours on the board
+  - [ ] Re-check monopolies, bonus tokens and win after the trade
+  - [ ] Trading with bots: decide (probably not allowed)
+
+---
+
+## 7. Espionage card effects (human versions; needs group 0)
+- [ ] Secret Nuclear Facilities: +1 nuke to your stockpile
+- [ ] Hack the Planet (2 Iron): use every owned Research power for the rest of the turn
+- [ ] Double Agents
+- [ ] Reverse Engineering (uses opponents' discard piles)
+- [ ] Stowaway Drones
+- [ ] Insider Trading
+- [ ] "Misplaced" Shipments
+- [ ] Silver Shield Initiative blocks stealing effects against its owner
+
+---
+
+## 8. Research powers (needs group 0)
+- [ ] Tier 1
+  - [ ] X-Large Hadron Collider
+  - [ ] Silver Shield Initiative: your resources and espionage cards can't be stolen
+  - [ ] International Friendship Station: use a stockpiled nuke to defend
+- [ ] Tier 2
+  - [ ] Y.E.T.I. Institute
+  - [ ] Lunar Outpost
+  - [ ] Superspy Academy
+- [ ] Tier 3
+  - [ ] Executive Privilege: activate espionage cards the turn you get them
+  - [ ] Ganymede Station
+  - [ ] Optimized Shipping Lanes
+- [ ] Research ownership changes (nuked, traded) switch powers on/off correctly
+
+---
+
+## 9. Bonus tokens and winning (§10, §4)
+- [ ] One `updateBonuses(state)` function, run after every action that could change them
+  - [ ] Farthest Out: first colony past the asteroid belt; moves to whoever has a colony on
+        the planet farthest from the sun
+  - [ ] Prestigious Universities: first to 2 research; moves to whoever has the most
+  - [ ] Central Intelligence: first to 3 activated espionage; moves to whoever has the most
+  - [ ] Ties: the current holder keeps it
+  - [ ] Moving a token: the old holder's ship comes back, the new holder places theirs
+  - [ ] Token can be lost entirely? (e.g. holder nuked below the threshold; decide)
+- [ ] Win check: 10th ship placed → game `finished`, `winner` set, no more moves accepted
+  - [ ] Wins can happen mid-turn (in the middle of an action) and on a bot's turn
+  - [ ] Running out of ships blocks building (can't place an 11th)
+
+---
+
+## 10. Bots (§14)
+- [ ] Bot turn runner on the server (with a short delay so humans can follow along)
+- [ ] Roll the die and do the action (§14.2)
+  - [ ] 1: Espionage
+  - [ ] 2: Research (first free, top to bottom; else Colony)
+  - [ ] 3: Colony (rule 3)
+  - [ ] 4: Espionage + Research
+  - [ ] 5: Espionage + Colony
+  - [ ] 6: Espionage + roll again
+- [ ] Rule 3 colony choice: inner planets first, primary resource then secondaries;
+      then outer planets Jupiter → Pluto; fall back to Research, then Espionage
+- [ ] +1 resource of the colony's type whenever a bot builds a colony
+- [ ] Bots never pay; they still collect resources each turn (so they can be stolen from)
+- [ ] Bot espionage effects (§14.4)
+  - [ ] "Misplaced" Shipments
+  - [ ] Secret Nuclear Facilities (max 1 nuke, else fire at the leader)
+  - [ ] Insider Trading
+  - [ ] Reverse Engineering
+  - [ ] Hack the Planet
+  - [ ] Stowaway Drones
+  - [ ] Double Agents
+- [ ] Bot research effects (§14.3): Silver Shield, Friendship Station, Executive Privilege
+- [ ] "Leading opponent" helper (most VP, random tie-break)
+
+---
+
+## 11. Server integration
+- [ ] Replace the Race to 21 rules with the real game in `applyMove`
+- [ ] Define the move list (one `type` per action) and document it
+- [ ] Start-game options from the host: bots on/off, planet setup A/B, who is Player 1
+- [ ] Run bot turns after each human move / on a timer, then broadcast
+- [ ] Log entries written by the rules module (so the log matches what happened)
+- [ ] Saving and loading still works with the bigger state (check after a restart)
+- [ ] Away players: decide what happens when it's their turn (wait, skip, bot takes over?)
+- [ ] Leftover Stage 1 tasks from instructions.md (T2–T10, D1–D6)
+
+---
+
+## 12. Client wiring
+- [ ] Turn the demo data into real data
+  - [ ] `renderBoardState(...)` from server state (planets, ships)
+  - [ ] `renderHud(...)` from server state (hand, players, bank, log)
+  - [ ] Remove `DEMO_STATE` and `DEMO_HUD`
+- [ ] Setup screens
+  - [ ] Choose Earth location (click an Earth slot)
+  - [ ] Planet draft (click a peg on the orbit)
+- [ ] Action UI
+  - [ ] Buy colony: click a free slot, show the cost (with fuel) before confirming
+  - [ ] Buy research: click a free research slot, show the cost
+  - [ ] Buy espionage
+  - [ ] Your espionage hand: list the cards, show which are usable, Activate button
+  - [ ] Launch nuke: pick a target on the board
+  - [ ] Bank trade dialog (3 → 1)
+  - [ ] Player trade dialog: build an offer, send, accept / reject / cancel
+  - [ ] End turn
+- [ ] Disable or hide buttons when it's not your turn or you can't afford something
+      (convenience only; the server still decides)
+- [ ] Show whose turn it is, the round number, and a "your turn" alert
+- [ ] Highlight monopolies and bonus-token holders
+- [ ] Game over screen (winner, final scores, play again)
+- [ ] Error messages from rejected moves shown nicely
+- [ ] Remove the Race to 21 test game at the bottom
+
+---
+
+## 13. Testing
+- [ ] Unit tests for every rule above (pure functions, no server)
+  - [ ] Setup: Earth choice order, starting hands
+  - [ ] Production, including monopolies
+  - [ ] Fuel cost examples
+  - [ ] Each action: legal case + each illegal case
+  - [ ] Espionage timing (1-round wait, Executive Privilege)
+  - [ ] Nukes: Earth protected, ship returned, bonuses re-checked
+  - [ ] Bonus token movement and ties
+  - [ ] Win at 10, including mid-trade and bot wins
+  - [ ] Bot decisions with a fixed random seed
+- [ ] A full simulated game with 4 bots runs to a winner without errors
+- [ ] Manual playtest with friends over the tunnel
