@@ -18,16 +18,16 @@ playable end to end before adding the actions, cards and bots one at a time.
   - [x] Provisional: straight line ÷ `RULER_UNIT`, rounded up, capped at 5 (Venus 295° → Earth 329.5° = 1)
   - [ ] Re-measure `RULER_UNIT` once `ORBITS` radii match the real board (1 unit = 2.2 in)
 - [ ] Full FUEL cost details from the Field Guide (§6.2)
-- [ ] Research costs, all 9 (§7)
-- [ ] Research powers, all 9 (only Executive Privilege is quoted in full)
-- [ ] Espionage card purchase cost (§8)
-- [ ] Human effect and activation cost of each Espionage card
-  - [ ] Double Agents
-  - [ ] Reverse Engineering
-  - [ ] Stowaway Drones
-  - [ ] Insider Trading
-  - [ ] "Misplaced" Shipments
-  - [ ] Secret Nuclear Facilities (effect known, check activation cost)
+- [x] Research costs, all 9 (§7)
+- [x] Research powers, all 9 (§7)
+- [x] Espionage card purchase cost (§8)
+- [x] Human effect and activation cost of each Espionage card
+  - [x] Double Agents
+  - [x] Reverse Engineering
+  - [x] Stowaway Drones
+  - [x] Insider Trading
+  - [x] "Misplaced" Shipments
+  - [x] Secret Nuclear Facilities (effect known, check activation cost)
 - [ ] Suggested new-player planet layout (§3.3)
 - [ ] House-rule decisions (the rules don't cover these)
   - [ ] What happens when the Bank runs out of a resource? (pay out what's left / nothing)
@@ -45,9 +45,9 @@ playable end to end before adding the actions, cards and bots one at a time.
 - [ ] Espionage deck makeup: 44 cards by type (§2)
 - [ ] Earth locations: 4 specialties, each producing 2 of its specialty + 1 of each other (§3.2)
 - [ ] Colony markers per planet (already in `COLONIES`), inner/outer groups (§6.4)
-- [ ] Research list with tier, cost and power (fill in once known)
+- [x] Research list with tier, cost and power (`RESEARCH`, `researchInfo`)
 - [ ] Bonus tokens and their conditions (§10)
-- [ ] Constants: `WIN_VP = 10`, `BANK_TRADE_RATE = 3`, colony base cost
+- [x] Constants: `WIN_VP = 10`, `BANK_TRADE_RATE = 3`, colony base cost
       1 Iron + 1 Water + 2 Oxygen (§6.2)
 
 ---
@@ -63,7 +63,7 @@ playable end to end before adding the actions, cards and bots one at a time.
         discard pile, ships left, activated-espionage count
   - [ ] `bank`: resources, nukes; espionage deck (shuffled, hidden)
   - [ ] `log`: list of entries
-  - [ ] `pendingTrade` (see §12)
+  - [x] `trade` (open offer; see §12)
   - [ ] Seeded RNG state, so shuffles and dice are reproducible and testable
 - [ ] `createInitialState(seats, options)` that builds a fresh game
 - [ ] Derived helpers (pure functions, no stored copies)
@@ -134,15 +134,15 @@ playable end to end before adding the actions, cards and bots one at a time.
   - [x] Check for a new monopoly (automatic: `productionOf` derives it)
   - [ ] Check bonus tokens (Farthest Out)
   - [x] Check for a win
-- [ ] Buy research (§7)
-  - [ ] Unowned, affordable, any tier in any order
-  - [ ] Pay, place the ship
+- [x] Buy research (§7)
+  - [x] Unowned, affordable, any tier in any order
+  - [x] Pay, place the ship
   - [ ] Check bonus tokens (Prestigious Universities)
-  - [ ] Check for a win
-- [ ] Buy espionage card (§8)
-  - [ ] Pay, draw the top card, record the round it was acquired
+  - [x] Check for a win
+- [x] Buy espionage card (§8)
+  - [x] Pay, draw the top card, record the round it was acquired
 - [ ] Activate espionage card (§8)
-  - [ ] Only your turn; held at least 1 full round (unless Executive Privilege)
+  - [x] Only your turn; held at least 1 full round (unless Executive Privilege)
   - [ ] Pay the activation cost, apply the effect (group 7), move it to your discard pile
   - [ ] Increment activated count; check bonus tokens (Central Intelligence)
 - [ ] Launch nuke (§9)
@@ -151,44 +151,44 @@ playable end to end before adding the actions, cards and bots one at a time.
   - [ ] Nuke goes back to the bank; the slot becomes free again; the ship returns to its owner
   - [ ] Defender's International Friendship Station can block it (needs the exact rule)
   - [ ] Undo monopolies; re-check bonus tokens (the target may lose Farthest Out / Universities)
-- [ ] Trade with the bank: 3 of one resource → 1 of any other (§11)
+- [x] Trade with the bank: groups of 3 of one resource → 1 of any other each (§11)
 - [ ] Trade with players (§12)
-  - [ ] Only the current player can start a trade
+  - [x] Only the current player can start a trade
   - [ ] Offer: any mix of resources, espionage cards, nukes, colonies, research,
         on either side. Not Earth bases or bonus tokens
-  - [ ] Target player accepts / rejects; current player can cancel
-  - [ ] Both sides must still own what they offered when it's accepted
+  - [x] Players it was sent to accept / reject; the offerer picks one who accepted, or cancels; expires after 30 s (server timer, survives restarts)
+  - [x] Both sides must still own what they offered when it's accepted
   - [ ] Transfer items; colony/research ships swap colours on the board
   - [ ] Re-check monopolies, bonus tokens and win after the trade
-  - [ ] Trading with bots: decide (probably not allowed)
+  - [x] Trading with bots: not allowed
 
 ---
 
 ## 7. Espionage card effects (human versions; needs group 0)
-- [ ] Secret Nuclear Facilities: +1 nuke to your stockpile
-- [ ] Hack the Planet (2 Iron): use every owned Research power for the rest of the turn
-- [ ] Double Agents
-- [ ] Reverse Engineering (uses opponents' discard piles)
-- [ ] Stowaway Drones
-- [ ] Insider Trading
-- [ ] "Misplaced" Shipments
-- [ ] Silver Shield Initiative blocks stealing effects against its owner
+- [x] Secret Nuclear Facilities: +1 nuke to your stockpile
+- [x] Hack the Planet (2 Iron): use the powers of every Research owned by any player for the rest of your turn
+- [x] Double Agents
+- [x] Reverse Engineering (uses opponents' discard piles)
+- [x] Stowaway Drones
+- [x] Insider Trading
+- [x] "Misplaced" Shipments
+- [x] Silver Shield Initiative blocks stealing effects against its owner
 
 ---
 
 ## 8. Research powers (needs group 0)
 - [ ] Tier 1
-  - [ ] X-Large Hadron Collider
-  - [ ] Silver Shield Initiative: your resources and espionage cards can't be stolen
+  - [x] X-Large Hadron Collider: research costs 1 Water less (min 0)
+  - [x] Silver Shield Initiative: your resources and espionage cards can't be stolen
   - [ ] International Friendship Station: use a stockpiled nuke to defend
 - [ ] Tier 2
-  - [ ] Y.E.T.I. Institute
-  - [ ] Lunar Outpost
-  - [ ] Superspy Academy
+  - [x] Y.E.T.I. Institute: buy espionage cards with any 3 resource cards
+  - [x] Lunar Outpost: colonies cost 1 Fuel less (min 0)
+  - [x] Superspy Academy: choose from the top 2, the other goes to the bottom
 - [ ] Tier 3
-  - [ ] Executive Privilege: activate espionage cards the turn you get them
-  - [ ] Ganymede Station
-  - [ ] Optimized Shipping Lanes
+  - [x] Executive Privilege: activate espionage cards the turn you get them
+  - [x] Ganymede Station: espionage activation costs 1 Iron less (min 0)
+  - [x] Optimized Shipping Lanes: Bank trades at 2:1
 - [ ] Research ownership changes (nuked, traded) switch powers on/off correctly
 
 ---
@@ -255,13 +255,13 @@ playable end to end before adding the actions, cards and bots one at a time.
   - [ ] Choose Earth location (click an Earth slot)
   - [ ] Planet draft (click a peg on the orbit)
 - [ ] Action UI
-  - [ ] Buy colony: click a free slot, show the cost (with fuel) before confirming
-  - [ ] Buy research: click a free research slot, show the cost
-  - [ ] Buy espionage
-  - [ ] Your espionage hand: list the cards, show which are usable, Activate button
+  - [x] Buy colony: click a free slot, show the cost (with fuel) before confirming
+  - [x] Buy research: click a free research slot, show the cost
+  - [x] Buy espionage
+  - [x] Your espionage hand: list the cards, show which are usable, Activate button
   - [ ] Launch nuke: pick a target on the board
-  - [ ] Bank trade dialog (3 → 1)
-  - [ ] Player trade dialog: build an offer, send, accept / reject / cancel
+  - [x] Bank trade dialog (3 → 1, 2 → 1 with Optimized Shipping)
+  - [x] Player trade dialog: build an offer, send, accept / reject / cancel; offer box for recipients, corner panel for everyone else
   - [ ] End turn
 - [ ] Disable or hide buttons when it's not your turn or you can't afford something
       (convenience only; the server still decides)
@@ -279,7 +279,7 @@ playable end to end before adding the actions, cards and bots one at a time.
   - [ ] Production, including monopolies
   - [ ] Fuel cost examples
   - [ ] Each action: legal case + each illegal case
-  - [ ] Espionage timing (1-round wait, Executive Privilege)
+  - [x] Espionage timing (1-round wait, Executive Privilege)
   - [ ] Nukes: Earth protected, ship returned, bonuses re-checked
   - [ ] Bonus token movement and ties
   - [ ] Win at 10, including mid-trade and bot wins

@@ -11,12 +11,14 @@ import { Server } from 'socket.io';
 import {
   createInitialState,
   applyMove,
+  expireTrade,
   getPlayerView,
   isGameOver,
   IllegalMoveError,
   MIN_PLAYERS,
   MAX_PLAYERS,
 } from './mankindrules.js';
+import { TRADE_SECONDS } from '../shared/trade.js';
 
 // Render (and most hosts) tell you which port to use via the PORT env var.
 const PORT = Number(process.env.PORT) || 3000;
@@ -39,6 +41,7 @@ const STATIC_FILES = {
   '/style.css': [path.join(PUBLIC_DIR, 'style.css'), 'text/css'],
   '/board.js': [path.join(PUBLIC_DIR, 'board.js'), 'text/javascript'],
   '/shared/board-data.js': [path.join(SHARED_DIR, 'board-data.js'), 'text/javascript'],
+  '/shared/trade.js': [path.join(SHARED_DIR, 'trade.js'), 'text/javascript'],
   '/hud.js': [path.join(PUBLIC_DIR, 'hud.js'), 'text/javascript'],
 };
 
@@ -110,6 +113,9 @@ function saveRoom(room) {
     code: room.code,
     hostId: room.hostId,
     game: room.game,
+    // When the open trade offer runs out (see syncTradeTimer), so a restart
+    // can still expire it on time.
+    tradeDeadline: room.tradeDeadline ?? null,
     // `connections` is live runtime info, so don't save it.
     players: room.players.map(({ id, name, token }) => ({ id, name, token })),
   };
@@ -130,11 +136,42 @@ function loadRooms() {
       // shape. Keep the room and its players, drop the old game.
       if (data.game && !data.game.slots) data.game = null;
       rooms.set(data.code, data);
+      syncTradeTimer(data); // an offer that ran out while we were down closes now
     } catch (err) {
       console.error(`Skipping unreadable room file ${file}: ${err.message}`);
     }
   }
   console.log(`Loaded ${rooms.size} saved room(s) from ${DATA_DIR}`);
+}
+
+// ---------------------------------------------------------------------------
+// Trade offer timer
+// The rules don't know about time, so the server owns the 30 seconds: when an
+// offer opens it records room.tradeDeadline = { id, at } (saved with the room)
+// and sets a timeout that calls expireTrade. Call this after anything that
+// may open or close an offer. Timeouts live in a Map, not on the room, so
+// they're never saved to JSON.
+// ---------------------------------------------------------------------------
+const tradeTimers = new Map(); // room code -> timeout
+
+function syncTradeTimer(room) {
+  const trade = room.game?.trade;
+  if (!trade) {
+    room.tradeDeadline = null;
+    clearTimeout(tradeTimers.get(room.code));
+    tradeTimers.delete(room.code);
+    return;
+  }
+  if (room.tradeDeadline?.id === trade.id && tradeTimers.has(room.code)) return; // already ticking
+  if (room.tradeDeadline?.id !== trade.id) room.tradeDeadline = { id: trade.id, at: Date.now() + TRADE_SECONDS * 1000 };
+  clearTimeout(tradeTimers.get(room.code));
+  tradeTimers.set(room.code, setTimeout(() => {
+    tradeTimers.delete(room.code);
+    room.game = expireTrade(room.game, trade.id); // no-op if it already closed
+    syncTradeTimer(room);
+    saveRoom(room);
+    broadcast(room);
+  }, Math.max(0, room.tradeDeadline.at - Date.now())));
 }
 
 // ---------------------------------------------------------------------------
@@ -154,9 +191,17 @@ function broadcast(room) {
       players,
       you: p.id,
       dev: DEV, // the client shows dev-only tools (Restart) when true
-      game: room.game ? getPlayerView(room.game, p.id) : null,
+      game: room.game ? withTradeClock(room, getPlayerView(room.game, p.id)) : null,
     });
   }
+}
+
+// Adds tradeEndsIn (milliseconds left on the open offer) to a view. Sending
+// "time left" rather than a clock time means it works even if a player's
+// computer clock is wrong.
+function withTradeClock(room, view) {
+  if (!view.trade || !room.tradeDeadline) return view;
+  return { ...view, tradeEndsIn: Math.max(0, room.tradeDeadline.at - Date.now()) };
 }
 
 // Seat a socket: remember who it is (socket.data) and join its channel.
@@ -193,6 +238,7 @@ function dealNewGame(room) {
     testCards: process.env.FAM_TEST_CARDS === '1',
     startResources: DEV ? 100 : 0,
   });
+  syncTradeTimer(room);
   saveRoom(room);
   broadcast(room);
 }
@@ -278,6 +324,7 @@ io.on('connection', (socket) => {
     const { room, player } = seatOf(socket);
     if (!room.game) throw new UserError('Game has not started');
     room.game = applyMove(room.game, player.id, move); // throws if illegal
+    syncTradeTimer(room); // starts or stops the offer's 30 seconds
     saveRoom(room);
     broadcast(room);
     return {};

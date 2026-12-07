@@ -8,8 +8,9 @@
 // cards are in it; other players come with counts (cardCount, espionageCount).
 // The only wired button is End turn (client.js listens for clicks on it).
 
-import { RESOURCES, COLONIES, ESPIONAGE_CARDS, ESPIONAGE_PRICE, COLONY_BASE_COST } from '/shared/board-data.js';
+import { RESOURCES, COLONIES, ESPIONAGE_CARDS, ESPIONAGE_PRICE, COLONY_BASE_COST, researchInfo } from '/shared/board-data.js';
 import { resourceIcon, shipIcon, showRoute, clearRoute } from './board.js';
+import { bankTradeProblem } from '/shared/trade.js';
 
 const RESOURCE_ORDER = ['iron', 'oxygen', 'water', 'fuel'];
 
@@ -133,15 +134,22 @@ const SPY_ICONS = {
 };
 
 // One face-up espionage card. `card` is { type, roundGiven } from the state.
+// card.cost (your own cards) is what it costs YOU to activate, after research
+// discounts like Ganymede Station; the design gallery falls back to the
+// printed cost. A discounted badge is green; a free card says "Free".
 function espionageCard(card) {
   const info = ESPIONAGE_CARDS[card.type] ?? { name: card.type, cost: null, text: null, accent: '#ccc' };
   const icon = svg('svg', { viewBox: '-20 -20 40 40', class: 'spy-icon', color: info.accent }, ...(SPY_ICONS[card.type]?.() ?? []));
-  const cost = info.cost
-    ? html('div', { class: 'spy-cost' }, ...Object.entries(info.cost).flatMap(([r, n]) => [html('span', {}, String(n)), resourceIcon(r, 12)]))
+  const price = card.cost ?? info.cost;
+  const discounted = Boolean(card.discounts?.length);
+  const free = price && Object.keys(price).length === 0;
+  const cost = price
+    ? html('div', { class: `spy-cost${discounted ? ' discounted' : ''}` },
+      ...(free ? [html('span', {}, 'Free')] : Object.entries(price).flatMap(([r, n]) => [html('span', {}, String(n)), resourceIcon(r, 12)])))
     : '';
   const tooltip = [
     info.name,
-    info.cost ? `Activation cost: ${Object.entries(info.cost).map(([r, n]) => `${n} ${RESOURCES[r].label}`).join(', ')}` : '',
+    price ? `Activation cost: ${free ? 'free' : formatResources(price)}${discounted ? ' (after research discounts)' : ''}` : '',
     info.text ?? 'Effect: printed on the card (not in our rules source yet).',
     card.roundGiven ? `Received in round ${card.roundGiven}.` : '',
   ].filter(Boolean).join('\n');
@@ -165,7 +173,7 @@ function espionageStack(cards, me) {
     el.removeAttribute('title'); // the bubble shows the same details
     el.classList.toggle('ready', card.activation?.ok === true);
     el.classList.toggle('arrived', index >= arrivedFrom);
-    // Got it this round, so it can't be used until next round.
+    // Got it this round (usable next round, or now with Executive Privilege).
     if (card.roundGiven === currentGame?.round) el.append(html('span', { class: 'spy-new' }, 'New'));
     el.addEventListener('click', (event) => {
       event.stopPropagation(); // don't let the "click outside closes it" handler see this
@@ -184,7 +192,7 @@ function espionageStack(cards, me) {
 let sendMove = () => {}; // set by renderHud
 let currentGame = null; // the last view renderHud drew (for names in the bubble)
 let openBubble = null; // { el, anchor }
-let buildMode = false; // picking a colony to build (Buy colony was pressed)
+let buildMode = null; // null, or what you're picking a slot for: 'colony' or 'research'
 
 // A <select> from [{ value, label }]. Values are kept as JSON so numbers
 // (seats) come back as numbers.
@@ -201,19 +209,11 @@ function choiceControls(type, options) {
   const row = (label, ...controls) => html('label', { class: 'spy-choice' }, html('span', {}, label), ...controls);
   switch (type) {
     case 'insiderTrading': {
-      const resources = RESOURCE_ORDER.map((r) => ({ value: r, label: RESOURCES[r].label }));
-      const picks = [0, 1, 2].map((i) => {
-        const sel = select(resources);
-        sel.value = JSON.stringify(RESOURCE_ORDER[i]);
-        return sel;
-      });
+      const picker = resourcePicker(game.bank.resources, (r, n) => `The Bank only has ${n} ${RESOURCES[r].label}`);
       return {
-        el: row('Take', ...picks),
-        params: () => {
-          const take = {};
-          for (const sel of picks) take[selected(sel)] = (take[selected(sel)] ?? 0) + 1;
-          return { take };
-        },
+        el: html('div', {}, html('div', { class: 'spy-choice' }, html('span', {}, 'Take')), picker.el),
+        params: () => ({ take: picker.chosen() }),
+        bind: picker.bind,
       };
     }
     case 'doubleAgents': {
@@ -223,6 +223,12 @@ function choiceControls(type, options) {
       })));
       return { el: row('Steal from', sel), params: () => ({ target: selected(sel) }) };
     }
+    case 'hackThePlanet':
+      // No choice to make; just say what you'd get.
+      return {
+        el: html('div', { class: 'spy-popover-note' }, 'You\'d borrow: ', options.borrow.map((id) => researchInfo(id)?.name ?? id).join(', ')),
+        params: () => ({}),
+      };
     case 'stowawayDrones': {
       const sel = select(options.slots.map((slot) => ({ value: slot, label: slotName(slot) })));
       return { el: row('Build on', sel), params: () => ({ slot: selected(sel) }) };
@@ -232,14 +238,23 @@ function choiceControls(type, options) {
       const sel = select(options.copies.map((c) => ({ value: c.type, label: ESPIONAGE_CARDS[c.type].name })));
       const sub = html('div', { class: 'spy-subchoice' });
       let inner = null;
+      let button = null; // the Activate button, passed on to the copied card's controls
       const update = () => {
         const copy = options.copies.find((c) => c.type === selected(sel));
         inner = choiceControls(copy.type, copy);
         sub.replaceChildren(html('p', {}, ESPIONAGE_CARDS[copy.type].text), inner.el);
+        if (button) {
+          button.disabled = false;
+          inner.bind?.(button);
+        }
       };
       sel.addEventListener('change', update);
       update();
-      return { el: html('div', {}, row('Copy', sel), sub), params: () => ({ copy: selected(sel), ...inner.params() }) };
+      return {
+        el: html('div', {}, row('Copy', sel), sub),
+        params: () => ({ copy: selected(sel), ...inner.params() }),
+        bind: (b) => { button = b; inner.bind?.(b); },
+      };
     }
     default:
       return { el: '', params: () => ({}) }; // no choice needed
@@ -262,11 +277,15 @@ function openSpyPopover(anchor, card, index, me) {
   const activation = card.activation ?? { ok: false, reason: 'Unknown' };
   const { ok, reason } = activation;
   const choices = ok ? choiceControls(card.type, activation) : { el: '', params: () => ({}) };
-  const costLine = Object.entries(info.cost).map(([r, n]) =>
-    html('span', { class: me.resources[r] >= n ? 'enough' : 'short' },
-      `${n} ${RESOURCES[r].label} (you have ${me.resources[r]})`));
+  const price = card.cost ?? info.cost; // after discounts (Ganymede Station)
+  const costLine = Object.keys(price).length
+    ? Object.entries(price).map(([r, n]) =>
+      html('span', { class: me.resources[r] >= n ? 'enough' : 'short' },
+        `${n} ${RESOURCES[r].label} (you have ${me.resources[r]})`))
+    : [html('span', { class: 'enough' }, 'Free')];
   const button = html('button', { type: 'button', class: 'activate' }, 'Activate');
   button.disabled = !ok;
+  choices.bind?.(button); // e.g. the resource picker disables it on a bad pick
   button.addEventListener('click', () => {
     sendMove({ type: 'activateEspionage', index, ...choices.params() });
     closeSpyPopover();
@@ -275,11 +294,107 @@ function openSpyPopover(anchor, card, index, me) {
   const el = html('div', { class: 'spy-popover', style: `--accent: ${info.accent}`, role: 'dialog' },
     html('div', { class: 'spy-popover-name' }, info.name),
     html('div', { class: 'spy-popover-cost' }, 'Cost: ', ...costLine),
+    ...discountLines({ base: info.cost, discounts: card.discounts }).map((line) => {
+      line.classList.add('spy-discount');
+      return line;
+    }),
     html('p', {}, info.text),
     card.type === 'stowawayDrones' ? html('p', { class: 'spy-popover-note' }, `You also pay the colony cost: ${formatResources(COLONY_BASE_COST)}.`) : '',
     choices.el,
     ok ? '' : html('div', { class: 'spy-popover-reason' }, reason),
     button);
+  showBubble(el, anchor);
+}
+
+// Pick 3 resource cards by clicking: three icons, each click moves that one
+// to the next resource (Iron → Oxygen → Water → Fuel → Iron). Used by
+// Y.E.T.I. (pay any 3 from your hand) and Insider Trading (take any 3 from
+// the Bank). `limits` is what's available, e.g. your hand; the icons start
+// on whatever there's most of. `tooMany(r, n)` is the message when you've
+// picked more of `r` than the `n` available.
+// Returns { el, chosen() -> { fuel: 2, water: 1 }, bind(button) }: the bound
+// button is disabled while the pick isn't possible.
+function resourcePicker(limits, tooMany) {
+  const most = RESOURCE_ORDER.reduce((best, r) => (limits[r] > limits[best] ? r : best), RESOURCE_ORDER[0]);
+  const left = { ...limits };
+  const picks = [0, 1, 2].map(() => {
+    const r = left[most] > 0 ? most : RESOURCE_ORDER.reduce((best, x) => (left[x] > left[best] ? x : best), RESOURCE_ORDER[0]);
+    left[r] -= 1;
+    return r;
+  });
+  const chosen = () => {
+    const counts = {};
+    for (const r of picks) counts[r] = (counts[r] ?? 0) + 1;
+    return counts;
+  };
+  const reason = html('div', { class: 'spy-popover-reason' });
+  let bound = null;
+  const check = () => {
+    const over = Object.entries(chosen()).find(([r, n]) => limits[r] < n);
+    reason.textContent = over ? tooMany(over[0], limits[over[0]]) : '';
+    if (bound) bound.disabled = Boolean(over);
+  };
+  const buttons = picks.map((_, i) => {
+    const button = html('button', { type: 'button', class: 'res-pick' });
+    const draw = () => {
+      button.replaceChildren(resourceIcon(picks[i], 30));
+      button.title = `${RESOURCES[picks[i]].label} (click to change)`;
+    };
+    button.addEventListener('click', () => {
+      picks[i] = RESOURCE_ORDER[(RESOURCE_ORDER.indexOf(picks[i]) + 1) % RESOURCE_ORDER.length];
+      draw();
+      check();
+    });
+    draw();
+    return button;
+  });
+  check();
+  return {
+    el: html('div', { class: 'res-picker' },
+      html('div', { class: 'res-picks' }, ...buttons),
+      html('div', { class: 'spy-popover-note' }, 'Click a card to change it.'),
+      reason),
+    chosen,
+    bind: (button) => { bound = button; check(); },
+  };
+}
+
+// Y.E.T.I. Institute: the Buy espionage bubble. Two ways to pay:
+// the normal price, or any 3 resource cards picked from your hand
+// (three clickable resource icons).
+function openBuySpyPopover(anchor, canBuy, me) {
+  const wasOpen = openBubble?.anchor === anchor;
+  closeSpyPopover();
+  if (wasOpen) return;
+  const buy = (pay) => {
+    sendMove(pay ? { type: 'buyEspionage', pay } : { type: 'buyEspionage' });
+    closeSpyPopover();
+  };
+
+  // Option 1: the normal price.
+  const priceLine = RESOURCE_ORDER.filter((r) => ESPIONAGE_PRICE[r]).map((r) =>
+    html('div', { class: me.resources[r] >= ESPIONAGE_PRICE[r] ? 'enough' : 'short' },
+      `${ESPIONAGE_PRICE[r]} ${RESOURCES[r].label} (you have ${me.resources[r]})`));
+  const payPrice = html('button', { type: 'button', class: 'activate' }, 'Pay the price');
+  payPrice.disabled = !canBuy.priceOk;
+  payPrice.addEventListener('click', () => buy(null));
+
+  // Option 2: any 3 cards from your hand. Nothing is sent until you press the button.
+  const picker = resourcePicker(me.resources, (r, n) => `You only have ${n} ${RESOURCES[r].label}`);
+  const payAny = html('button', { type: 'button', class: 'activate' }, 'Pay these 3');
+  picker.bind(payAny);
+  payAny.addEventListener('click', () => buy(picker.chosen()));
+
+  const el = html('div', { class: 'spy-popover buy-spy-popover', role: 'dialog' },
+    html('div', { class: 'spy-popover-name' }, 'Buy espionage'),
+    html('p', {}, 'Draw the top card of the espionage deck.'),
+    html('div', { class: 'pay-option' },
+      html('div', { class: 'spy-popover-cost' }, 'Price: ', ...priceLine),
+      payPrice),
+    html('div', { class: 'pay-option' },
+      html('div', { class: 'spy-choice' }, html('span', {}, 'Y.E.T.I.: any 3')),
+      picker.el,
+      payAny));
   showBubble(el, anchor);
 }
 
@@ -299,17 +414,20 @@ function showBubble(el, anchor) {
 }
 
 // ---------------------------------------------------------------------------
-// Build mode (Buy colony)
+// Build mode (Buy colony, Buy research)
 // ---------------------------------------------------------------------------
-// Press Buy colony: every free colony on the board lights up. Gold glow = you
-// can afford it, dashed ring = you can't (yet), everything else dims. Hover a
-// lit slot to see the fuel route on the board; click it for the price and a
-// Build button. Esc, Cancel, or a successful build leaves build mode.
-// All prices come from the server (game.actions.buildColony = colonyOptions).
+// Press Buy colony or Buy research: every free slot of that kind lights up.
+// Gold glow = you can afford it, dashed ring = you can't (yet), everything
+// else dims. Click a lit slot for the price and a Build/Buy button. For
+// colonies, hovering also shows the fuel route on the board. Esc, Cancel, or
+// a successful purchase leaves build mode.
+// All prices come from the server: game.actions.buildColony (colonyOptions)
+// and game.actions.buyResearch (researchOptions), which have the same shape.
 
+const BUILD_ACTIONS = { colony: 'buildColony', research: 'buyResearch' };
 const planetName = (id) => id[0].toUpperCase() + id.slice(1);
-const colonyChoices = () => currentGame?.actions?.buildColony ?? { ok: false, reason: 'Unknown', slots: [] };
-const choiceFor = (slotId) => colonyChoices().slots.find((o) => o.slot === slotId);
+const choicesFor = (mode) => currentGame?.actions?.[BUILD_ACTIONS[mode]] ?? { ok: false, reason: 'Unknown', slots: [] };
+const choiceFor = (slotId) => (buildMode ? choicesFor(buildMode).slots.find((o) => o.slot === slotId) : undefined);
 
 // "Earth → Mars: 3 × 1 = 3 Fuel", or "no Fuel" when you're already there.
 function fuelLine(option) {
@@ -317,23 +435,32 @@ function fuelLine(option) {
   return `${planetName(option.from)} → ${planetName(option.planet)}: ${option.distance} unit${option.distance === 1 ? '' : 's'} × ${option.rate} = ${option.fuel} Fuel`;
 }
 
-function setBuildMode(on) {
-  buildMode = on && colonyChoices().ok;
+// mode: 'colony', 'research', or null to leave build mode.
+// The label on the dashed route: "3 × 1 = 3 Fuel", or with Lunar Outpost
+// "3 × 1 − 1 = 2 Fuel".
+function routeLabel(option) {
+  const paid = option.cost.fuel ?? 0;
+  const off = option.fuel - paid;
+  return `${option.distance} × ${option.rate}${off ? ` − ${off}` : ''} = ${paid} Fuel`;
+}
+
+function setBuildMode(mode) {
+  buildMode = mode && choicesFor(mode).ok ? mode : null;
   closeSpyPopover();
   clearRoute();
   markSlots();
   if (currentGame) drawPlayerBar(currentGame);
 }
 
-// Put the build-mode classes on the board's colony slots (or take them off).
+// Put the build-mode classes on the board's slots (or take them off).
 function markSlots() {
-  document.body.classList.toggle('build-mode', buildMode);
+  document.body.classList.toggle('build-mode', Boolean(buildMode));
   for (const el of document.querySelectorAll('.slot.can-build, .slot.cant-build')) {
     el.classList.remove('can-build', 'cant-build');
     el.removeAttribute('title');
   }
   if (!buildMode) return;
-  for (const option of colonyChoices().slots) {
+  for (const option of choicesFor(buildMode).slots) {
     const el = document.querySelector(`[data-slot="${option.slot}"]`);
     if (!el) continue;
     el.classList.add(option.affordable ? 'can-build' : 'cant-build');
@@ -341,35 +468,73 @@ function markSlots() {
   }
 }
 
-function openColonyPopover(anchor, option) {
-  const wasOpen = openBubble?.anchor === anchor;
-  closeSpyPopover();
-  if (wasOpen) return;
-
+// The bottom half of a build bubble: the total cost against your hand (short
+// resources in red), why not if you can't afford it, then Cancel + confirm.
+function priceAndButtons(option, label, move) {
   const me = currentGame.players[currentGame.you];
-  const resource = COLONIES[option.planet][Number(option.slot.split(':')[2])];
   const costLine = RESOURCE_ORDER.filter((r) => option.cost[r]).map((r) =>
     html('div', { class: me.resources[r] >= option.cost[r] ? 'enough' : 'short' },
       `${option.cost[r]} ${RESOURCES[r].label} (you have ${me.resources[r]})`));
-  const button = html('button', { type: 'button', class: 'activate' }, 'Build');
+  const button = html('button', { type: 'button', class: 'activate' }, label);
   button.disabled = !option.affordable;
   button.addEventListener('click', () => {
-    sendMove({ type: 'buildColony', slot: option.slot });
-    setBuildMode(false);
+    sendMove(move);
+    setBuildMode(null);
   });
   const cancel = html('button', { type: 'button', class: 'cancel' }, 'Cancel');
-  cancel.addEventListener('click', () => setBuildMode(false));
+  cancel.addEventListener('click', () => setBuildMode(null));
+  return [
+    html('div', { class: 'spy-popover-cost' }, 'Total: ', ...costLine),
+    option.affordable ? '' : html('div', { class: 'spy-popover-reason' }, option.reason),
+    html('div', { class: 'popover-buttons' }, cancel, button),
+  ];
+}
 
-  const el = html('div', { class: 'spy-popover colony-popover', style: `--accent: ${RESOURCES[resource].color}`, role: 'dialog' },
+// Opens the bubble for whichever kind of slot was clicked; clicking the same
+// slot again closes it.
+function openBuildPopover(anchor, option) {
+  const wasOpen = openBubble?.anchor === anchor;
+  closeSpyPopover();
+  if (wasOpen) return;
+  showBubble(buildMode === 'research' ? researchBubble(option) : colonyBubble(option), anchor);
+}
+
+function colonyBubble(option) {
+  const resource = COLONIES[option.planet][Number(option.slot.split(':')[2])];
+  return html('div', { class: 'spy-popover colony-popover', style: `--accent: ${RESOURCES[resource].color}`, role: 'dialog' },
     html('div', { class: 'spy-popover-name' }, `Colony: ${slotName(option.slot)}`),
     html('p', {}, `+1 VP. Produces 1 ${RESOURCES[resource].label} every turn.`),
     html('div', { class: 'colony-breakdown' },
       html('div', {}, `Base: ${formatResources(COLONY_BASE_COST)}`),
-      html('div', {}, `Fuel: ${fuelLine(option)}`)),
-    html('div', { class: 'spy-popover-cost' }, 'Total: ', ...costLine),
-    option.affordable ? '' : html('div', { class: 'spy-popover-reason' }, option.reason),
-    html('div', { class: 'popover-buttons' }, cancel, button));
-  showBubble(el, anchor);
+      html('div', {}, `Fuel: ${fuelLine(option)}`),
+      ...discountLines(option)),
+    ...priceAndButtons(option, 'Build', { type: 'buildColony', slot: option.slot }));
+}
+
+function researchBubble(option) {
+  const info = researchInfo(option.id);
+  return html('div', { class: 'spy-popover research-popover', role: 'dialog' },
+    html('div', { class: 'spy-popover-name' }, info.name),
+    html('div', { class: 'research-tier' }, `Tier ${info.tier} research · +1 VP`),
+    html('p', {}, info.text),
+    discountBreakdown(option),
+    ...priceAndButtons(option, 'Buy', { type: 'buyResearch', id: option.id }));
+}
+
+// One green line per research discount that actually saves you something,
+// e.g. "X-Large Hadron Collider: −1 Water". (Lunar Outpost saves nothing on a
+// colony with no Fuel cost, so it isn't listed there.)
+function discountLines(option) {
+  return (option.discounts ?? [])
+    .filter((d) => Object.keys(d.amounts).some((r) => (option.base[r] ?? 0) > 0))
+    .map((d) => html('div', { class: 'discount' }, `${researchInfo(d.research).name}: −${formatResources(d.amounts)}`));
+}
+
+// Research bubble: "Base: …" plus the discount lines, only when you have one.
+function discountBreakdown(option) {
+  const lines = discountLines(option);
+  if (!lines.length) return '';
+  return html('div', { class: 'colony-breakdown' }, html('div', {}, `Base: ${formatResources(option.base)}`), ...lines);
 }
 
 // Board slots are drawn once by board.js, so listen on their container.
@@ -378,7 +543,7 @@ boardPanels.addEventListener('mouseover', (event) => {
   const slot = event.target.closest('.can-build, .cant-build');
   if (!slot) return;
   const option = choiceFor(slot.dataset.slot);
-  if (option) showRoute(currentGame.planets, option.from, option.planet, `${option.distance} × ${option.rate} = ${option.fuel} Fuel`);
+  if (option && buildMode === 'colony') showRoute(currentGame.planets, option.from, option.planet, routeLabel(option));
 });
 boardPanels.addEventListener('mouseout', (event) => {
   if (event.target.closest('.can-build, .cant-build')) clearRoute();
@@ -388,14 +553,15 @@ boardPanels.addEventListener('click', (event) => {
   if (!slot) return;
   event.stopPropagation(); // or the document listener would close the bubble straight away
   const option = choiceFor(slot.dataset.slot);
-  if (option) openColonyPopover(slot, option);
+  if (option) openBuildPopover(slot, option);
 });
 
 document.addEventListener('click', closeSpyPopover);
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
-  if (openBubble) closeSpyPopover();
-  else if (buildMode) setBuildMode(false);
+  if (tradeOpen && !currentGame?.trade) closeTradeWindow();
+  else if (openBubble) closeSpyPopover();
+  else if (buildMode) setBuildMode(null);
 });
 
 function box(title, ...children) {
@@ -419,6 +585,7 @@ function formatResources(amounts) {
 // 'colony:earth:2' -> "Earth (Water)"
 function slotName(slot) {
   const [kind, planet, index] = slot.split(':');
+  if (kind === 'research') return researchInfo(planet)?.name ?? slot; // 'research:lunar' -> "Lunar Outpost"
   if (kind !== 'colony') return slot;
   const resource = RESOURCES[COLONIES[planet][Number(index)]].label;
   return `${planet[0].toUpperCase()}${planet.slice(1)} (${resource})`;
@@ -429,9 +596,12 @@ const cardName = (type) => ESPIONAGE_CARDS[type]?.name ?? type;
 // The extra words after "activated X": what the card actually did.
 function effectDetails(game, entry) {
   if (entry.took) return [` and took ${formatResources(entry.took)} from the Bank`];
+  if (entry.borrowed) return [` and borrowed ${entry.borrowed.map((id) => researchInfo(id)?.name ?? id).join(', ')} for the rest of the turn`];
   if (entry.from) {
-    if (!entry.from.length) return [' but nobody had a card to steal'];
-    return [' and took a card from ', ...entry.from.flatMap((seat, i) => [i ? ', ' : '', playerName(game, seat)])];
+    const names = (seats) => seats.flatMap((seat, i) => [i ? ', ' : '', playerName(game, seat)]);
+    const blocked = entry.shielded?.length ? ['. Silver Shield protected ', ...names(entry.shielded)] : [];
+    if (!entry.from.length) return [' but nobody had a card to steal', ...blocked];
+    return [' and took a card from ', ...names(entry.from), ...blocked];
   }
   if (entry.target !== undefined) return [' on ', playerName(game, entry.target)];
   if (entry.slot) return [` and built a colony on ${slotName(entry.slot)}`];
@@ -457,8 +627,18 @@ function logItem(game, entry) {
     case 'buildColony': return html('li', {}, who(), ` built a colony on ${slotName(entry.slot)}`,
       entry.distance ? ` from ${planetName(entry.from)} (${entry.distance} unit${entry.distance === 1 ? '' : 's'})` : '',
       ` (paid ${formatResources(entry.paid)})`);
+    case 'buyResearch': return html('li', {}, who(), ` bought ${researchInfo(entry.research)?.name ?? entry.research}`,
+      ` (paid ${formatResources(entry.paid)})`);
     case 'buyEspionage': return html('li', {}, who(), ` bought an espionage card (paid ${formatResources(entry.paid)})`);
-    case 'drewCard': return html('li', { class: 'log-private' }, `You drew ${cardName(entry.card)}`);
+    case 'bankTrade': return html('li', {}, who(), ` traded ${formatResources(entry.give)} with the Bank for ${formatResources(entry.get)}`);
+    case 'tradeOffer': return html('li', {}, who(), ' offered ', ...seatList(game, entry.offeredTo), ` ${tradeTerms(entry)}`);
+    case 'tradeResponse': return html('li', {}, who(), entry.accept ? ' accepted ' : ' rejected ', playerName(game, entry.offerer), '\'s offer');
+    case 'trade': return html('li', {}, who(), ' traded with ', playerName(game, entry.with), `: ${tradeTerms(entry)}`);
+    case 'tradeClosed': return html('li', {}, who(), `'s trade offer ${{ rejected: 'was rejected by everyone', cancelled: 'was cancelled', expired: 'expired' }[entry.reason] ?? 'closed'}`);
+    case 'drewCard': return html('li', { class: 'log-private' }, entry.bottom
+      ? `You kept ${cardName(entry.card)}; ${cardName(entry.bottom)} went to the bottom of the deck`
+      : `You drew ${cardName(entry.card)}`);
+    case 'superspyKeep': return html('li', {}, who(), ' looked at the top 2 espionage cards (Superspy Academy), kept one and put the other at the bottom');
     case 'win': return html('li', { class: 'log-round' }, `${game.players[entry.seat].name} wins!`);
     default: return html('li', {}, `(${entry.type})`); // a type this client doesn't know yet
   }
@@ -475,7 +655,6 @@ function drawPlayerBar(game) {
   const me = game.players[game.you];
   const myTurn = game.phase === 'play' && game.currentSeat === game.you;
   // Not built yet: disabled so nobody thinks they're broken.
-  const comingSoon = (label) => html('button', { type: 'button', disabled: '', title: 'Coming soon' }, label);
 
   // Buy espionage: the price is on the button. Whether it's enabled comes
   // straight from the server's check (game.actions.buyEspionage); any
@@ -486,26 +665,40 @@ function drawPlayerBar(game) {
     html('span', { class: 'price' }, ...RESOURCE_ORDER.filter((r) => ESPIONAGE_PRICE[r]).map((r) =>
       html('span', { class: me.resources[r] >= ESPIONAGE_PRICE[r] ? 'chip' : 'chip short' },
         String(ESPIONAGE_PRICE[r]), resourceIcon(r, 14)))));
+  if (canBuy.yeti) buySpy.append(html('span', { class: 'yeti-note' }, 'or any 3'));
   buySpy.disabled = !canBuy.ok;
   buySpy.title = canBuy.ok
-    ? `Pay ${formatResources(ESPIONAGE_PRICE)}; draw the top espionage card. Usable next round.`
+    ? `Pay ${formatResources(ESPIONAGE_PRICE)}${canBuy.yeti ? ' (or any 3 cards with Y.E.T.I.)' : ''}; draw the top espionage card.`
     : canBuy.reason;
-  buySpy.addEventListener('click', () => sendMove({ type: 'buyEspionage' }));
-
-  // Buy colony: toggles build mode. Enabled by the server's check
-  // (game.actions.buildColony.ok); the reason is the tooltip when it isn't.
-  const colonies = game.actions?.buildColony ?? { ok: false, reason: 'Unknown' };
-  const buyColony = html('button', { type: 'button', class: buildMode ? 'buy-colony active' : 'buy-colony' },
-    buildMode ? 'Cancel build' : 'Buy colony');
-  buyColony.disabled = !colonies.ok && !buildMode;
-  buyColony.title = buildMode ? 'Pick a glowing colony on the board (Esc to cancel)' : (colonies.ok ? 'Pick where to build' : colonies.reason);
-  buyColony.addEventListener('click', (event) => {
+  // With Y.E.T.I. you choose how to pay, so the button opens a bubble;
+  // otherwise it buys straight away at the normal price.
+  buySpy.addEventListener('click', (event) => {
+    if (!canBuy.yeti) return sendMove({ type: 'buyEspionage' });
     event.stopPropagation();
-    setBuildMode(!buildMode);
+    openBuySpyPopover(buySpy, canBuy, me);
   });
 
+  // Buy colony / Buy research: each toggles its build mode. Enabled by the
+  // server's check (game.actions.buildColony.ok / buyResearch.ok); the
+  // reason is the tooltip when it isn't. While one is active it reads Cancel.
+  const buildButton = (mode, label, noun) => {
+    const active = buildMode === mode;
+    const { ok, reason } = choicesFor(mode);
+    const button = html('button', { type: 'button', class: `build-button${active ? ' active' : ''}`, 'data-mode': mode },
+      active ? 'Cancel' : label);
+    button.disabled = !ok && !active;
+    button.title = active ? `Pick a glowing ${noun} on the board (Esc to cancel)` : (ok ? `Pick a ${noun}` : reason);
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setBuildMode(active ? null : mode);
+    });
+    return button;
+  };
+
   const endTurn = html('button', { type: 'button', id: 'end-turn', class: 'end-turn' }, 'End turn');
-  endTurn.disabled = !myTurn;
+  endTurn.disabled = !myTurn || Boolean(game.superspy) || Boolean(game.trade);
+  if (game.superspy) endTurn.title = 'Pick which espionage card to keep first';
+  if (game.trade) endTurn.title = 'Finish or cancel your trade offer first';
 
   document.getElementById('player-bar').replaceChildren(
     section('Your resources',
@@ -516,7 +709,8 @@ function drawPlayerBar(game) {
         card('nuke', me.nukes, { title: 'Tactical nukes' }))),
     section(myTurn ? 'Actions: your turn' : `Waiting for ${game.players[game.currentSeat].name}`,
       html('div', { class: 'action-buttons' },
-        buyColony, comingSoon('Buy research'), buySpy, comingSoon('Trade'))),
+        buildButton('colony', 'Buy colony', 'colony'), buildButton('research', 'Buy research', 'research'),
+        buySpy, tradeButton(game))),
     endTurn,
   );
 }
@@ -599,10 +793,331 @@ export function renderHud(game, options = {}) {
   if (options.sendMove) sendMove = options.sendMove;
   currentGame = game;
   closeSpyPopover(); // the cards it pointed at are about to be redrawn
-  buildMode = buildMode && colonyChoices().ok; // e.g. your turn ended
+  if (buildMode && !choicesFor(buildMode).ok) buildMode = null; // e.g. your turn ended
   clearRoute();
   markSlots(); // the prices may have changed (planets moved, resources spent)
   drawTurnBanner(game);
   drawPlayerBar(game);
   drawSidebar(game);
+  drawSuperspyChoice(game);
+  drawTradeWindow(game);
+}
+
+// Superspy Academy: you've paid for an espionage card and see the top 2.
+// Click one to keep it; the other goes to the bottom of the deck. There's no
+// Cancel: the card is already paid for, so the overlay stays until you pick.
+// (game.superspy.cards is only sent to the player choosing.)
+function drawSuperspyChoice(game) {
+  document.getElementById('superspy-choice')?.remove();
+  const cards = game.superspy?.seat === game.you ? game.superspy.cards : null;
+  if (!cards) return;
+  const choices = cards.map((type, keep) => {
+    const el = espionageCard({ type, roundGiven: null });
+    el.removeAttribute('title');
+    const info = ESPIONAGE_CARDS[type];
+    const choice = html('button', { type: 'button', class: 'superspy-option', title: `Keep ${info?.name ?? type}` },
+      el, html('div', { class: 'superspy-text' }, info?.text ?? ''));
+    choice.addEventListener('click', () => sendMove({ type: 'keepEspionage', keep }));
+    return choice;
+  });
+  document.body.append(html('div', { id: 'superspy-choice', class: 'superspy-overlay' },
+    html('div', { class: 'superspy-dialog', role: 'dialog' },
+      html('div', { class: 'spy-popover-name' }, 'Superspy Academy'),
+      html('p', {}, 'Keep one card. The other goes to the bottom of the deck.'),
+      html('div', { class: 'superspy-options' }, ...choices))));
+}
+
+// ---------------------------------------------------------------------------
+// Trade window
+// ---------------------------------------------------------------------------
+// Press Trade: Give on the left, Receive on the right (− / + per resource;
+// clicking the icon also adds one), and who to trade with in the middle: the
+// Bank, or one or more human players (not both: the Bank answers at once).
+//   Bank:    a live ✓ / reason (bankTradeProblem, the same check the server
+//            uses); "Trade with Bank" happens immediately.
+//   Players: "Send offer" opens game.trade. The window then shows the offer:
+//            ✓ / ✗ / … next to each player, a countdown, Cancel, and you
+//            click a player who accepted to complete the trade with them.
+// The draft lives here (not in the game state) so it survives redraws.
+
+let tradeOpen = false;
+let tradeDraft = null; // { give, get, to: [seats], bank: bool }
+let tradePick = null; // offer mode: the accepted player you've clicked
+let tradeClock = null; // countdown interval
+let lastOfferId = null;
+
+const noResources = () => Object.fromEntries(RESOURCE_ORDER.map((r) => [r, 0]));
+
+function tradeButton(game) {
+  const can = game.actions?.trade ?? { ok: false, reason: 'Unknown' };
+  const button = html('button', { type: 'button', class: 'trade-button' }, 'Trade');
+  button.disabled = !can.ok;
+  button.title = can.ok ? `Trade with the Bank (${can.rate}:1) or other players` : can.reason;
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    tradeOpen = true;
+    tradeDraft = { give: noResources(), get: noResources(), to: [], bank: false };
+    drawTradeWindow(currentGame);
+  });
+  return button;
+}
+
+function closeTradeWindow() {
+  tradeOpen = false;
+  tradeDraft = null;
+  tradePick = null;
+  drawTradeWindow(currentGame);
+}
+
+// "2 Iron for 1 Water", "2 Fuel (a gift)", "nothing for 1 Water"
+function tradeTerms({ give, get }) {
+  const has = (x) => Object.values(x ?? {}).some((n) => n > 0);
+  if (!has(get)) return `${formatResources(give)} (a gift)`;
+  return `${formatResources(give)} for ${formatResources(get)}`;
+}
+
+const seatList = (game, seats) => seats.flatMap((seat, i) => [i ? ', ' : '', playerName(game, seat)]);
+
+function drawTradeWindow(game) {
+  clearInterval(tradeClock);
+  document.getElementById('trade-window')?.remove();
+  if (!game) return;
+  if (game.trade && game.trade.from !== game.you) return drawIncomingOffer(game, game.trade);
+  const offer = game.trade?.from === game.you ? game.trade : null;
+  if (offer) {
+    lastOfferId = offer.id;
+    tradeOpen = true;
+  } else if (lastOfferId !== null) {
+    // Your offer just closed (completed, cancelled, rejected or expired).
+    lastOfferId = null;
+    tradeOpen = false;
+    tradePick = null;
+  }
+  if (!tradeOpen) return;
+  if (!offer && !game.actions?.trade?.ok) { // e.g. your turn ended
+    tradeOpen = false;
+    return;
+  }
+  if (!tradeDraft) tradeDraft = { give: noResources(), get: noResources(), to: [], bank: false };
+  const body = offer ? offerView(game, offer) : draftView(game);
+  document.body.append(html('div', { id: 'trade-window', class: 'trade-overlay' },
+    html('div', { class: 'trade-dialog', role: 'dialog' }, ...body)));
+}
+
+// One column of resources. counts: { iron: 2, ... }. With `change`, each row
+// gets − / + and a clickable icon; without, it's read-only.
+function resourceColumn(title, counts, change, cap) {
+  const rows = RESOURCE_ORDER.map((r) => {
+    const n = counts[r] ?? 0;
+    const icon = html('button', { type: 'button', class: 'res-pick', title: RESOURCES[r].label }, resourceIcon(r, 30));
+    const count = html('span', { class: 'trade-count' }, String(n));
+    if (!change) {
+      icon.disabled = true;
+      return html('div', { class: `trade-row${n ? '' : ' zero'}` }, icon, count);
+    }
+    const minus = html('button', { type: 'button', class: 'step' }, '−');
+    const plus = html('button', { type: 'button', class: 'step' }, '+');
+    minus.disabled = n === 0;
+    plus.disabled = n >= cap(r);
+    minus.addEventListener('click', () => change(r, -1));
+    plus.addEventListener('click', () => change(r, +1));
+    icon.addEventListener('click', () => !plus.disabled && change(r, +1));
+    return html('div', { class: 'trade-row' }, minus, plus, icon, count);
+  });
+  return html('div', { class: 'trade-column' }, html('div', { class: 'trade-heading' }, title), ...rows);
+}
+
+// A player (or the Bank) in the middle column.
+function targetButton(label, color, { selected = false, mark = '', title = '', onClick = null } = {}) {
+  const button = html('button', { type: 'button', class: `trade-target${selected ? ' selected' : ''}${mark ? ` ${mark}` : ''}`, title, style: `--player: ${color}` },
+    html('span', { class: 'trade-dot' }), html('span', {}, label),
+    mark === 'accepted' ? html('span', { class: 'trade-mark' }, '✓') : '',
+    mark === 'rejected' ? html('span', { class: 'trade-mark' }, '✗') : '',
+    mark === 'waiting' ? html('span', { class: 'trade-mark' }, '…') : '');
+  if (onClick) button.addEventListener('click', onClick);
+  else button.disabled = true;
+  return button;
+}
+
+// Building an offer (or a Bank trade).
+function draftView(game) {
+  const d = tradeDraft;
+  const me = game.players[game.you];
+  const { rate, partners } = game.actions.trade;
+  const redraw = () => drawTradeWindow(currentGame);
+  const change = (side) => (r, delta) => {
+    d[side][r] = Math.max(0, d[side][r] + delta);
+    redraw();
+  };
+  const give = resourceColumn('Resources to give', d.give, change('give'), (r) => me.resources[r]);
+  const get = resourceColumn('Resources to receive', d.get, change('get'), (r) => (d.bank ? game.bank.resources[r] : 99));
+
+  const targets = [
+    targetButton(`Bank (${rate}:1)`, '#8d9196', {
+      selected: d.bank,
+      title: `Trade ${rate} of one resource for 1 of your choice; happens at once`,
+      onClick: () => { d.bank = !d.bank; d.to = []; redraw(); },
+    }),
+    ...partners.map((seat) => targetButton(game.players[seat].name, game.players[seat].color, {
+      selected: d.to.includes(seat),
+      title: 'Send the offer to this player',
+      onClick: () => {
+        d.bank = false;
+        d.to = d.to.includes(seat) ? d.to.filter((s) => s !== seat) : [...d.to, seat].sort();
+        redraw();
+      },
+    })),
+  ];
+  if (!partners.length) targets.push(html('div', { class: 'spy-popover-note' }, 'No other human players to trade with'));
+
+  // What's wrong, if anything. Bank: the shared check. Players: the basics
+  // (the server checks the rest, and the other player checks their own hand).
+  let problem;
+  if (d.bank) problem = bankTradeProblem({ give: d.give, get: d.get, rate, hand: me.resources, bank: game.bank.resources });
+  else if (!d.to.length) problem = 'Pick the Bank or who to send the offer to';
+  else if (!RESOURCE_ORDER.some((r) => d.give[r] || d.get[r])) problem = 'Pick something to give or receive';
+  else {
+    const both = RESOURCE_ORDER.find((r) => d.give[r] && d.get[r]);
+    if (both) problem = `You can't give and receive ${RESOURCES[both].label} in the same trade`;
+  }
+  const status = problem
+    ? html('div', { class: 'trade-status bad' }, problem)
+    : html('div', { class: 'trade-status good' }, d.bank ? `✓ ${rate}:1 trade with the Bank` : `✓ Ready to send to ${d.to.map((s) => game.players[s].name).join(', ')}`);
+
+  const submit = html('button', { type: 'button', class: 'activate' }, d.bank ? 'Trade with Bank' : 'Send offer');
+  submit.disabled = Boolean(problem);
+  submit.addEventListener('click', () => {
+    if (d.bank) {
+      sendMove({ type: 'tradeBank', give: d.give, get: d.get });
+      closeTradeWindow();
+    } else {
+      sendMove({ type: 'offerTrade', to: d.to, give: d.give, get: d.get });
+    }
+  });
+  const cancel = html('button', { type: 'button', class: 'cancel' }, 'Close');
+  cancel.addEventListener('click', closeTradeWindow);
+
+  return [
+    html('div', { class: 'spy-popover-name' }, 'Trade'),
+    html('div', { class: 'trade-grid' }, give,
+      html('div', { class: 'trade-column trade-targets' }, html('div', { class: 'trade-heading' }, 'Trade with'), ...targets),
+      get),
+    status,
+    html('div', { class: 'popover-buttons' }, cancel, submit),
+  ];
+}
+
+// Your offer is out: who answered what, the countdown, Cancel, and Complete.
+function offerView(game, offer) {
+  const responses = offer.responses ?? {};
+  if (tradePick !== null && responses[tradePick] !== 'accept') tradePick = null;
+  const targets = offer.to.map((seat) => {
+    const answer = responses[seat];
+    const mark = answer === 'accept' ? 'accepted' : answer === 'reject' ? 'rejected' : 'waiting';
+    return targetButton(game.players[seat].name, game.players[seat].color, {
+      selected: tradePick === seat,
+      mark,
+      title: { accepted: 'Accepted: click to trade with them', rejected: 'Rejected', waiting: 'Hasn\'t answered yet' }[mark],
+      onClick: mark === 'accepted' ? () => { tradePick = seat; drawTradeWindow(currentGame); } : null,
+    });
+  });
+
+  const anyAccepted = offer.to.some((s) => responses[s] === 'accept');
+  const status = html('div', { class: `trade-status ${anyAccepted ? 'good' : ''}` },
+    tradePick !== null ? `Complete the trade with ${game.players[tradePick].name}?`
+      : anyAccepted ? 'Click a player who accepted (✓) to trade with them'
+        : 'Waiting for answers…');
+
+  const clock = tradeCountdown(game, 'button');
+
+  const cancel = html('button', { type: 'button', class: 'cancel' }, 'Cancel offer');
+  cancel.addEventListener('click', () => sendMove({ type: 'cancelTrade' }));
+  const complete = html('button', { type: 'button', class: 'activate' },
+    tradePick !== null ? `Trade with ${game.players[tradePick].name}` : 'Trade');
+  complete.disabled = tradePick === null;
+  complete.addEventListener('click', () => sendMove({ type: 'confirmTrade', with: tradePick }));
+
+  return [
+    html('div', { class: 'spy-popover-name' }, 'Your trade offer'),
+    html('div', { class: 'trade-grid' },
+      resourceColumn('You give', offer.give),
+      html('div', { class: 'trade-column trade-targets' }, html('div', { class: 'trade-heading' }, 'Sent to'), ...targets),
+      resourceColumn('You receive', offer.get)),
+    status,
+    html('div', { class: 'popover-buttons' }, cancel, tradePick !== null ? complete : clock),
+  ];
+}
+
+// The countdown on an open offer ("0:27"), from the server's "time left"
+// (game.tradeEndsIn), so a wrong computer clock doesn't matter. `tag` is the
+// element to use ('button' in the offerer's window, 'span' elsewhere).
+function tradeCountdown(game, tag) {
+  const deadline = Date.now() + (game.tradeEndsIn ?? 0);
+  const clock = html(tag, { class: 'trade-clock', ...(tag === 'button' ? { type: 'button', disabled: '' } : {}) });
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    clock.textContent = `0:${String(left).padStart(2, '0')}`;
+  };
+  tick();
+  if (game.tradeEndsIn !== undefined) tradeClock = setInterval(tick, 250);
+  return clock;
+}
+
+// Someone else's offer is open. If it was sent to you and you haven't
+// answered: a big box with Accept / Reject (Accept is off, with the reason,
+// if you can't pay). Otherwise (you answered, or it wasn't for you): a small
+// read-only panel in the corner with everyone's answers and the countdown.
+function drawIncomingOffer(game, offer) {
+  const from = game.players[offer.from];
+  const answer = game.actions?.respondTrade; // null unless you still need to answer
+  const responses = offer.responses ?? {};
+  const forMe = offer.to.includes(game.you);
+
+  const targets = offer.to.map((seat) => {
+    const reply = responses[seat];
+    const mark = reply === 'accept' ? 'accepted' : reply === 'reject' ? 'rejected' : 'waiting';
+    return targetButton(`${game.players[seat].name}${seat === game.you ? ' (you)' : ''}`, game.players[seat].color, {
+      mark, selected: seat === game.you,
+      title: { accepted: 'Accepted', rejected: 'Rejected', waiting: 'Hasn\'t answered yet' }[mark],
+    });
+  });
+
+  if (answer) {
+    const accept = html('button', { type: 'button', class: 'activate' }, 'Accept');
+    accept.disabled = !answer.canAccept;
+    accept.addEventListener('click', () => sendMove({ type: 'respondTrade', accept: true }));
+    const reject = html('button', { type: 'button', class: 'reject' }, 'Reject');
+    reject.addEventListener('click', () => sendMove({ type: 'respondTrade', accept: false }));
+    document.body.append(html('div', { id: 'trade-window', class: 'trade-overlay' },
+      html('div', { class: 'trade-dialog incoming', role: 'dialog', style: `--accent: ${from.color}` },
+        html('div', { class: 'spy-popover-name' }, `${from.name} offers you a trade`),
+        html('div', { class: 'trade-grid' },
+          resourceColumn('You receive', offer.give),
+          html('div', { class: 'trade-column trade-targets' }, html('div', { class: 'trade-heading' }, 'Sent to'), ...targets),
+          resourceColumn('You give', offer.get)),
+        answer.canAccept
+          ? html('div', { class: 'trade-status' }, `If you accept, ${from.name} picks who to trade with.`)
+          : html('div', { class: 'trade-status bad' }, answer.reason),
+        html('div', { class: 'popover-buttons' }, reject, tradeCountdown(game, 'span'), accept))));
+    return;
+  }
+
+  // The corner panel: the terms in words + icons, answers, countdown.
+  const terms = (amounts) => {
+    const parts = RESOURCE_ORDER.filter((r) => amounts?.[r]).map((r) =>
+      html('span', { class: 'trade-chip' }, String(amounts[r]), resourceIcon(r, 16)));
+    return parts.length ? parts : [html('span', { class: 'trade-chip none' }, 'nothing')];
+  };
+  const mine = responses[game.you];
+  const note = forMe
+    ? `You ${mine === 'accept' ? 'accepted' : 'rejected'}. ${mine === 'accept' ? `Waiting for ${from.name} to choose.` : ''}`
+    : 'Not sent to you.';
+  document.body.append(html('div', { id: 'trade-window', class: 'trade-panel', style: `--accent: ${from.color}` },
+    html('div', { class: 'trade-panel-head' },
+      html('span', {}, playerName(game, offer.from), ' is trading'), tradeCountdown(game, 'span')),
+    html('div', { class: 'trade-panel-terms' },
+      html('div', {}, html('span', { class: 'trade-panel-label' }, 'Gives'), ...terms(offer.give)),
+      html('div', {}, html('span', { class: 'trade-panel-label' }, 'Wants'), ...terms(offer.get))),
+    html('div', { class: 'trade-panel-targets' }, ...targets),
+    html('div', { class: 'trade-panel-note' }, note)));
 }

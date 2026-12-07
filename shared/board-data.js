@@ -79,23 +79,37 @@ export const COLONIES = {
   pluto: ['iron', 'water'],
 };
 
+// Research (RULES.md §7): 3 tiers of 3. Every research in a tier costs the
+// same; each has one owner (a ship on its 'research:<id>' slot).
+//   cost: what one research in this tier costs, before any discounts
+//   text: its power, as printed on the token
 export const RESEARCH = [
-  { tier: 1, items: [
-    { id: 'hadron', name: 'X-Large Hadron Collider' },
-    { id: 'silverShield', name: 'Silver Shield Initiative' },
-    { id: 'friendship', name: 'Int. Friendship Station' },
+  { tier: 1, cost: { iron: 1, fuel: 1, oxygen: 1, water: 1 }, items: [
+    { id: 'hadron', name: 'X-Large Hadron Collider', text: 'Reduce your cost to build Research by 1 Water.' },
+    { id: 'silverShield', name: 'Silver Shield Initiative', text: 'Your Resource Cards and Espionage Cards can\'t be stolen.' },
+    { id: 'friendship', name: 'Int. Friendship Station', text: 'You may use your Tactical Nuke to protect yourself from another player\'s Tactical Nuke.' },
   ] },
-  { tier: 2, items: [
-    { id: 'yeti', name: 'Y.E.T.I. Institute' },
-    { id: 'lunar', name: 'Lunar Outpost' },
-    { id: 'superspy', name: 'Superspy Academy' },
+  { tier: 2, cost: { iron: 1, fuel: 1, oxygen: 1, water: 2 }, items: [
+    { id: 'yeti', name: 'Y.E.T.I. Institute', text: 'You can buy Espionage Cards with any 3 Resource Cards.' },
+    { id: 'lunar', name: 'Lunar Outpost', text: 'Reduce your cost to build a Colony by 1 Fuel.' },
+    { id: 'superspy', name: 'Superspy Academy', text: 'When buying Espionage Cards, choose from the top 2. Put the other at the bottom of the deck.' },
   ] },
-  { tier: 3, items: [
-    { id: 'executive', name: 'Executive Privilege' },
-    { id: 'ganymede', name: 'Ganymede Station' },
-    { id: 'shipping', name: 'Optimized Shipping Lanes' },
+  { tier: 3, cost: { iron: 1, fuel: 1, oxygen: 1, water: 3 }, items: [
+    { id: 'executive', name: 'Executive Privilege', text: 'You may activate Espionage Cards on the same turn you acquire them.' },
+    { id: 'ganymede', name: 'Ganymede Station', text: 'Reduce the activation cost of Espionage Cards by 1 Iron.' },
+    { id: 'shipping', name: 'Optimized Shipping Lanes', text: 'You may trade 2:1 with The Bank instead of 3:1.' },
   ] },
 ];
+
+// One research by id, with its tier and cost: researchInfo('lunar') ->
+// { id, name, text, tier: 2, cost: {...} }. undefined for an unknown id.
+export function researchInfo(id) {
+  for (const { tier, cost, items } of RESEARCH) {
+    const item = items.find((r) => r.id === id);
+    if (item) return { ...item, tier, cost };
+  }
+  return undefined;
+}
 
 export const BONUSES = [
   { id: 'farthestOut', name: 'Farthest Out' },

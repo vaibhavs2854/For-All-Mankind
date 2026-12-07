@@ -242,6 +242,26 @@ function subgroup(label, rows) {
     html('div', { class: 'subgroup-rows' }, ...rows));
 }
 
+// What each research costs YOU, on its row: one small resource icon per
+// card (2 Water = 2 water icons), in Iron, Oxygen, Water, Fuel order.
+// Prices come from the server (game.actions.buyResearch), so discounts like
+// the X-Large Hadron Collider show up. Owned research has no price.
+const COST_ORDER = ['iron', 'oxygen', 'water', 'fuel'];
+function drawResearchCosts(options) {
+  const prices = Object.fromEntries((options?.slots ?? []).map((o) => [o.id, o.cost]));
+  for (const box of document.querySelectorAll('.cost-icons[data-research]')) {
+    const cost = prices[box.dataset.research];
+    if (!cost) {
+      box.replaceChildren();
+      box.removeAttribute('title');
+      continue;
+    }
+    const label = COST_ORDER.filter((r) => cost[r]).map((r) => `${cost[r]} ${RESOURCES[r].label}`).join(', ');
+    box.title = `Costs you: ${label || 'nothing'}`;
+    box.replaceChildren(...COST_ORDER.flatMap((r) => Array.from({ length: cost[r] ?? 0 }, () => resourceIcon(r, 16))));
+  }
+}
+
 function drawPanels(container) {
   const bonuses = panel('bonuses', 'Bonuses', BONUSES.length,
     ...BONUSES.map((b) => html('div', { class: 'panel-row' }, slot(`bonus:${b.id}`), html('span', { class: 'row-name' }, b.name))));
@@ -249,7 +269,8 @@ function drawPanels(container) {
   const research = panel('research', 'Research', RESEARCH.flatMap((t) => t.items).length,
     ...RESEARCH.map(({ tier, items }) =>
       subgroup(`Tier ${tier}`, items.map((r) =>
-        html('div', { class: 'panel-row' }, slot(`research:${r.id}`), html('span', { class: 'row-name' }, r.name))))));
+        html('div', { class: 'panel-row' }, slot(`research:${r.id}`), html('span', { class: 'row-name' }, r.name),
+          html('span', { class: 'cost-icons', 'data-research': r.id }))))));
 
   const colonyRow = (orbit) => {
     const slots = COLONIES[orbit.id].map((res, i) => {
@@ -294,10 +315,31 @@ export function initBoard() {
   drawPanels(document.getElementById('board-panels'));
 }
 
-// game: the view from the server (planets = orbit id -> peg, slots, players).
-export function renderBoardState({ planets = {}, slots = {}, players = [] }) {
+// game: the view from the server (planets = orbit id -> peg, slots, players,
+// actions = what you can buy and for how much).
+export function renderBoardState({ planets = {}, slots = {}, players = [], actions = {}, hacked = null }) {
   drawPlanets(planets);
   drawShips(slots, players);
+  drawResearchCosts(actions.buyResearch);
+  markBorrowed(hacked, players);
+}
+
+// Hack the Planet: the research rows someone is borrowing this turn get a
+// glow in the hacker's colour. hacked = { seat, research: [ids] } or null.
+function markBorrowed(hacked, players) {
+  for (const row of document.querySelectorAll('.research .panel-row.borrowed')) {
+    row.classList.remove('borrowed');
+    row.removeAttribute('title');
+  }
+  if (!hacked) return;
+  const who = players[hacked.seat];
+  for (const id of hacked.research) {
+    const row = document.querySelector(`.cost-icons[data-research="${id}"]`)?.closest('.panel-row');
+    if (!row) continue;
+    row.classList.add('borrowed');
+    row.style.setProperty('--hacker', who?.color ?? '#7ee08f');
+    row.title = `${who?.name ?? 'Someone'} is using this power this turn (Hack the Planet)`;
+  }
 }
 
 // Build mode: a dashed line from the planet you'd launch from to the target,

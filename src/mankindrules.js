@@ -50,8 +50,9 @@
 
 import {
   RESOURCES, ORBITS, COLONIES, PLAYER_COLORS, ESPIONAGE_CARDS, ESPIONAGE_PRICE, COLONY_BASE_COST,
-  pegPoint, RULER_UNIT, RULER_MAX,
+  pegPoint, RULER_UNIT, RULER_MAX, RESEARCH, researchInfo,
 } from '../shared/board-data.js';
+import { bankTradeProblem, BANK_TRADE_RATE, SHIPPING_TRADE_RATE } from '../shared/trade.js';
 
 // ---------------------------------------------------------------------------
 // Constants (RULES.md §2, §4, §6.2)
@@ -258,8 +259,19 @@ export function applyMove(state, playerId, move) {
   if (state.phase !== 'play') throw new IllegalMoveError('The game is not in progress');
   const seat = seatOf(state, playerId);
   if (seat === -1) throw new IllegalMoveError('You are not in this game');
-  if (state.currentSeat !== seat) throw new IllegalMoveError('It is not your turn');
   if (typeof move !== 'object' || move === null) throw new IllegalMoveError('Move must be an object');
+  // The one move you make on someone else's turn: answering their trade offer.
+  if (move.type === 'respondTrade') {
+    const next = structuredClone(state);
+    respondTrade(next, seat, move);
+    next.version += 1;
+    return next;
+  }
+  if (state.currentSeat !== seat) throw new IllegalMoveError('It is not your turn');
+
+  // A pending choice (Superspy) or an open trade offer locks everything else.
+  const lock = lockOf(state);
+  if (lock && !lock.allows.includes(move.type)) throw new IllegalMoveError(lock.reason);
 
   const next = structuredClone(state);
   switch (move.type) {
@@ -270,10 +282,28 @@ export function applyMove(state, playerId, move) {
       activateEspionage(next, seat, move);
       break;
     case 'buyEspionage':
-      buyEspionage(next, seat);
+      buyEspionage(next, seat, move);
+      break;
+    case 'keepEspionage':
+      keepEspionage(next, seat, move);
+      break;
+    case 'tradeBank':
+      tradeBank(next, seat, move);
+      break;
+    case 'offerTrade':
+      offerTrade(next, seat, move);
+      break;
+    case 'confirmTrade':
+      confirmTrade(next, seat, move);
+      break;
+    case 'cancelTrade':
+      cancelTrade(next, seat);
       break;
     case 'buildColony':
       buildColony(next, seat, move);
+      break;
+    case 'buyResearch':
+      buyResearch(next, seat, move);
       break;
     default:
       throw new IllegalMoveError(`Unknown move type: ${move.type}`);
@@ -281,6 +311,156 @@ export function applyMove(state, playerId, move) {
   runBots(next);
   next.version += 1;
   return next;
+}
+
+// ---------------------------------------------------------------------------
+// Locks: things that must be finished before the current player does anything else
+// ---------------------------------------------------------------------------
+
+const TRADE_WAIT = 'Finish or cancel your trade offer first';
+
+// null, or { reason, allows: [move types still allowed] }.
+function lockOf(state) {
+  if (state.superspy) return { reason: SUPERSPY_WAIT, allows: ['keepEspionage'] };
+  if (state.trade) return { reason: TRADE_WAIT, allows: ['confirmTrade', 'cancelTrade'] };
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Trading (RULES.md §11, §12)
+// ---------------------------------------------------------------------------
+// Bank: instant, 3:1 (2:1 with Optimized Shipping Lanes); checked by
+// bankTradeProblem in shared/trade.js, which the trade window also uses.
+// Players: resources only for now. The current player offers to one or more
+// human players; each accepts or rejects; the offerer picks one who accepted
+// to complete it, or cancels. While it's open (state.trade) the offerer's
+// other actions are locked. The server expires it after TRADE_SECONDS with
+// expireTrade.
+
+export function bankRate(state, seat) {
+  return hasResearch(state, seat, 'shipping') ? SHIPPING_TRADE_RATE : BANK_TRADE_RATE;
+}
+
+// The other seats you can trade with: humans only (bots don't trade).
+function tradePartners(state, seat) {
+  return otherSeats(state, seat).filter((s) => !state.players[s].is_bot);
+}
+
+// Can `seat` open the trade window? { ok, reason?, rate, partners }.
+export function canTrade(state, seat) {
+  const info = { rate: bankRate(state, seat), partners: tradePartners(state, seat) };
+  if (state.phase !== 'play' || state.currentSeat !== seat) return { ok: false, reason: 'Only on your turn', ...info };
+  return { ok: true, ...info };
+}
+
+// move: { type: 'tradeBank', give, get }, e.g. give { iron: 3 }, get { water: 1 }.
+function tradeBank(state, seat, move) {
+  const give = readResources(move.give, 'give');
+  const get = readResources(move.get, 'get');
+  const rate = bankRate(state, seat);
+  const problem = bankTradeProblem({ give, get, rate, hand: state.players[seat].resources, bank: state.bank.resources });
+  if (problem) throw new IllegalMoveError(problem);
+  payBank(state, seat, give);
+  for (const r of RESOURCE_IDS) {
+    state.bank.resources[r] -= get[r];
+    state.players[seat].resources[r] += get[r];
+  }
+  addLog(state, { type: 'bankTrade', seat, give: nonZero(give), get: nonZero(get), rate });
+}
+
+// move: { type: 'offerTrade', to: [seats], give, get }. `give` is what you
+// hand over, `get` what you want back. One side may be empty (a gift).
+function offerTrade(state, seat, move) {
+  const give = readResources(move.give, 'give');
+  const get = readResources(move.get, 'get');
+  if (!sumResources(give) && !sumResources(get)) throw new IllegalMoveError('Pick something to give or receive');
+  const both = RESOURCE_IDS.find((r) => give[r] > 0 && get[r] > 0);
+  if (both) throw new IllegalMoveError(`You can't give and receive ${RESOURCES[both].label} in the same trade`);
+  const short = shortfall(state.players[seat].resources, give);
+  if (short) throw new IllegalMoveError(short);
+  const partners = tradePartners(state, seat);
+  const to = Array.isArray(move.to) ? [...new Set(move.to)] : [];
+  if (!to.length) throw new IllegalMoveError('Pick at least one player to send the offer to');
+  if (!to.every((s) => partners.includes(s))) throw new IllegalMoveError('You can only offer trades to other human players');
+  state.tradeCount = (state.tradeCount ?? 0) + 1;
+  state.trade = { id: state.tradeCount, from: seat, to: to.sort(), give: nonZero(give), get: nonZero(get), responses: {} };
+  // (`offeredTo`, not `to`: in the log, `to` means "only this player sees it".)
+  addLog(state, { type: 'tradeOffer', seat, offeredTo: state.trade.to, give: state.trade.give, get: state.trade.get });
+}
+
+// Can `seat` accept the open offer? null if it wasn't sent to them (or they
+// already answered), else { canAccept, reason? }. They must hold what the
+// offerer asked for.
+function tradeResponseOptions(state, seat) {
+  const trade = state.trade;
+  if (!trade || !trade.to.includes(seat) || trade.responses[seat]) return null;
+  const short = shortfall(state.players[seat].resources, trade.get);
+  return short ? { canAccept: false, reason: short.replace(/^Need/, 'You need') } : { canAccept: true };
+}
+
+// move: { type: 'respondTrade', accept: true | false }. Sent by a player the
+// offer went to, on the offerer's turn. One answer each. If everyone rejects,
+// the offer closes.
+function respondTrade(state, seat, move) {
+  const trade = state.trade;
+  if (!trade || !trade.to.includes(seat)) throw new IllegalMoveError('There is no trade offer for you');
+  if (trade.responses[seat]) throw new IllegalMoveError('You already answered this offer');
+  if (typeof move.accept !== 'boolean') throw new IllegalMoveError('Accept or reject');
+  if (move.accept) {
+    const options = tradeResponseOptions(state, seat);
+    if (!options.canAccept) throw new IllegalMoveError(options.reason);
+  }
+  trade.responses[seat] = move.accept ? 'accept' : 'reject';
+  addLog(state, { type: 'tradeResponse', seat, offerer: trade.from, accept: move.accept });
+  if (trade.to.every((s) => trade.responses[s] === 'reject')) closeTrade(state, 'rejected');
+}
+
+// move: { type: 'confirmTrade', with: seat }. The offerer completes the trade
+// with one player who accepted. Both hands are checked again.
+function confirmTrade(state, seat, move) {
+  const trade = state.trade;
+  if (!trade) throw new IllegalMoveError('You have no open trade offer');
+  const partner = move.with;
+  if (!Number.isInteger(partner) || trade.responses[partner] !== 'accept') throw new IllegalMoveError('That player has not accepted');
+  const mine = shortfall(state.players[seat].resources, trade.give);
+  if (mine) throw new IllegalMoveError(mine);
+  const theirs = shortfall(state.players[partner].resources, trade.get);
+  if (theirs) throw new IllegalMoveError(`${state.players[partner].name} no longer has enough`);
+  for (const [r, n] of Object.entries(trade.give)) {
+    state.players[seat].resources[r] -= n;
+    state.players[partner].resources[r] += n;
+  }
+  for (const [r, n] of Object.entries(trade.get)) {
+    state.players[partner].resources[r] -= n;
+    state.players[seat].resources[r] += n;
+  }
+  addLog(state, { type: 'trade', seat, with: partner, give: trade.give, get: trade.get });
+  delete state.trade;
+}
+
+function cancelTrade(state, seat) {
+  if (!state.trade) throw new IllegalMoveError('You have no open trade offer');
+  closeTrade(state, 'cancelled');
+}
+
+function closeTrade(state, reason) {
+  addLog(state, { type: 'tradeClosed', seat: state.trade.from, reason });
+  delete state.trade;
+}
+
+// Called by the server when an offer's time runs out (not a player move).
+// Returns the new state, or the same state if offer `id` is no longer open.
+export function expireTrade(state, id) {
+  if (state.trade?.id !== id) return state;
+  const next = structuredClone(state);
+  closeTrade(next, 'expired');
+  next.version += 1;
+  return next;
+}
+
+// { iron: 0, water: 2 } -> { water: 2 }
+function nonZero(amounts) {
+  return Object.fromEntries(Object.entries(amounts).filter(([, n]) => n > 0));
 }
 
 // ---------------------------------------------------------------------------
@@ -297,8 +477,7 @@ export function applyMove(state, playerId, move) {
 //   apply(state, seat, move, options) -> changes `state` in place and returns
 //       details for the log. `move` holds the player's choice; it must match
 //       one of `options` or the move is illegal.
-// A card type missing here can't be activated yet (Hack the Planet needs
-// research powers, which don't exist yet).
+// A card type missing here can't be activated yet.
 const ESPIONAGE_EFFECTS = {
   // "Add one TACTICAL NUKE to your stockpile." The nuke comes from the Bank.
   secretNuclear: {
@@ -307,6 +486,20 @@ const ESPIONAGE_EFFECTS = {
       state.bank.nukes -= 1;
       state.players[seat].nukes += 1;
       return {};
+    },
+  },
+
+  // "For the rest of your turn, you may use the powers of every Research
+  // currently owned by all players." "Currently" = a snapshot of who owns
+  // what now, stored in state.hacked until your turn ends (see hasResearch).
+  hackThePlanet: {
+    options: (state, seat) => {
+      const borrow = researchOwnedByOthers(state, seat).filter((id) => !hasResearch(state, seat, id));
+      return borrow.length ? { borrow } : { reason: 'No other player owns a research you could borrow' };
+    },
+    apply: (state, seat, move, { borrow }) => {
+      state.hacked = { seat, research: [...(state.hacked?.research ?? []), ...borrow] };
+      return { borrowed: borrow };
     },
   },
 
@@ -325,12 +518,20 @@ const ESPIONAGE_EFFECTS = {
   },
 
   // "Steal a random resource card from all other players." No choice to make.
+  // Silver Shield owners are skipped (logged as `shielded` when they had cards).
   misplacedShipments: {
-    options: (state, seat) => (otherSeats(state, seat).some((s) => totalCards(state.players[s]) > 0)
-      ? {} : { reason: 'Nobody else has any resource cards' }),
+    options: (state, seat) => {
+      const hasCards = (s) => totalCards(state.players[s]) > 0;
+      if (stealableSeats(state, seat).some(hasCards)) return {};
+      return { reason: otherSeats(state, seat).some(hasCards)
+        ? 'Silver Shield protects everyone who has resource cards'
+        : 'Nobody else has any resource cards' };
+    },
     apply: (state, seat) => {
       const from = [];
-      for (const victim of otherSeats(state, seat)) {
+      const shielded = otherSeats(state, seat)
+        .filter((s) => isShielded(state, s) && totalCards(state.players[s]) > 0);
+      for (const victim of stealableSeats(state, seat)) {
         const resource = randomResourceIn(state, state.players[victim].resources);
         if (!resource) continue;
         state.players[victim].resources[resource] -= 1;
@@ -339,16 +540,20 @@ const ESPIONAGE_EFFECTS = {
         // Only the thief and the victim learn which resource it was.
         for (const to of [seat, victim]) addLog(state, { type: 'stoleResource', seat, victim, resource, to });
       }
-      return { from };
+      return shielded.length ? { from, shielded } : { from };
     },
   },
 
   // "Steal a random espionage card from another player's hand."
-  // move.target: the seat to steal from.
+  // move.target: the seat to steal from. Silver Shield owners can't be picked.
   doubleAgents: {
     options: (state, seat) => {
-      const targets = otherSeats(state, seat).filter((s) => state.players[s].espionage.length > 0);
-      return targets.length ? { targets } : { reason: 'Nobody else has any espionage cards' };
+      const hasCards = (s) => state.players[s].espionage.length > 0;
+      const targets = stealableSeats(state, seat).filter(hasCards);
+      if (targets.length) return { targets };
+      return { reason: otherSeats(state, seat).some(hasCards)
+        ? 'Silver Shield protects everyone who has espionage cards'
+        : 'Nobody else has any espionage cards' };
     },
     apply: (state, seat, { target }, options) => {
       if (!options.targets.includes(target)) throw new IllegalMoveError('Pick a player who has espionage cards');
@@ -408,6 +613,13 @@ const ESPIONAGE_EFFECTS = {
   },
 };
 
+// What `seat` pays to activate a card of `type`: its printed cost minus
+// Ganymede Station's 1 Iron, never below 0 ({} = free). Reverse Engineering
+// pays its own cost, so the discount applies to that too.
+export function activationCost(state, seat, type) {
+  return applyDiscounts(ESPIONAGE_CARDS[type].cost, discountsFor(state, seat, 'espionage'));
+}
+
 // Can `seat` activate their espionage card number `index` right now?
 // Returns { ok: false, reason } (written for the player), or
 // { ok: true, ...choices } with the card's options (see ESPIONAGE_EFFECTS).
@@ -419,11 +631,11 @@ export function canActivate(state, seat, index) {
   if (!card) return { ok: false, reason: 'You don\'t have that card' };
   if (state.phase !== 'play' || state.currentSeat !== seat) return { ok: false, reason: 'Only on your turn' };
   // Held for at least 1 full round: a card received in round 3 is usable from round 4.
-  // (Executive Privilege will skip this once research powers exist.)
-  if (card.roundGiven >= state.round) return { ok: false, reason: `Usable from round ${card.roundGiven + 1}` };
+  // Executive Privilege skips the wait: usable the turn you get it.
+  if (card.roundGiven >= state.round && !hasResearch(state, seat, 'executive')) return { ok: false, reason: `Usable from round ${card.roundGiven + 1}` };
   const effect = ESPIONAGE_EFFECTS[card.type];
   if (!effect) return { ok: false, reason: 'This card\'s effect isn\'t built yet' };
-  const cost = ESPIONAGE_CARDS[card.type].cost;
+  const cost = activationCost(state, seat, card.type);
   const short = RESOURCE_IDS.filter((r) => player.resources[r] < (cost[r] ?? 0));
   if (short.length) return { ok: false, reason: `Not enough ${short.map((r) => RESOURCES[r].label).join(' or ')}` };
   const budget = Object.fromEntries(RESOURCE_IDS.map((r) => [r, player.resources[r] - (cost[r] ?? 0)]));
@@ -441,7 +653,7 @@ function activateEspionage(state, seat, move) {
 
   const player = state.players[seat];
   const [card] = player.espionage.splice(move.index, 1);
-  const paid = { ...ESPIONAGE_CARDS[card.type].cost };
+  const paid = activationCost(state, seat, card.type);
   payBank(state, seat, paid);
   // Log first so the public "activated" line comes before any private
   // "you stole …" lines the effect adds; the effect's details are merged in after.
@@ -452,27 +664,75 @@ function activateEspionage(state, seat, move) {
   checkWin(state, seat);
 }
 
-// Can `seat` buy an espionage card right now? { ok: true } or { ok: false, reason }.
-// Sent to the player in their view (actions.buyEspionage), so the Buy button
-// is enabled by the same check the move uses.
+// Can `seat` buy an espionage card right now?
+// Returns { ok, reason?, priceOk, yeti }:
+//   priceOk: you can pay the normal price (1 Iron + 1 Water + 1 Oxygen).
+//   yeti:    you own Y.E.T.I. Institute, so you may pay any 3 resource cards instead.
+// ok is true if either way works. Sent to the player in their view
+// (actions.buyEspionage), so the Buy button uses the same check as the move.
 export function canBuyEspionage(state, seat) {
-  if (state.phase !== 'play' || state.currentSeat !== seat) return { ok: false, reason: 'Only on your turn' };
-  if (state.bank.espionage.length === 0) return { ok: false, reason: 'The espionage deck is empty' };
-  const short = shortfall(state.players[seat].resources, ESPIONAGE_PRICE);
-  return short ? { ok: false, reason: short } : { ok: true };
+  const yeti = hasResearch(state, seat, 'yeti');
+  if (state.phase !== 'play' || state.currentSeat !== seat) return { ok: false, reason: 'Only on your turn', priceOk: false, yeti };
+  if (state.bank.espionage.length === 0) return { ok: false, reason: 'The espionage deck is empty', priceOk: false, yeti };
+  const hand = state.players[seat].resources;
+  const short = shortfall(hand, ESPIONAGE_PRICE);
+  const yetiOk = yeti && sumResources(hand) >= 3;
+  if (!short || yetiOk) return { ok: true, priceOk: !short, yeti };
+  return { ok: false, reason: yeti ? `${short} (or any 3 cards with Y.E.T.I.)` : short, priceOk: false, yeti };
 }
 
-// move: { type: 'buyEspionage' }. Pay the price to the Bank and draw the top
-// card of the deck (§8). Everyone sees that you bought one; only you see which.
-function buyEspionage(state, seat) {
+// move: { type: 'buyEspionage', pay? }. Pay the Bank and draw the top card
+// of the deck (§8). Everyone sees that you bought one; only you see which.
+// Without `pay` you pay the normal price. With Y.E.T.I. Institute, `pay` can
+// be any 3 resource cards from your hand, e.g. { fuel: 2, water: 1 }.
+function buyEspionage(state, seat, move) {
   const check = canBuyEspionage(state, seat);
   if (!check.ok) throw new IllegalMoveError(check.reason);
   const player = state.players[seat];
-  payBank(state, seat, ESPIONAGE_PRICE);
+  let paid;
+  if (move.pay === undefined) {
+    const short = shortfall(player.resources, ESPIONAGE_PRICE);
+    if (short) throw new IllegalMoveError(short);
+    paid = { ...ESPIONAGE_PRICE };
+  } else {
+    if (!check.yeti) throw new IllegalMoveError('Only Y.E.T.I. Institute lets you pay with any 3 cards');
+    const amounts = readResources(move.pay, 'pay');
+    if (sumResources(amounts) !== 3) throw new IllegalMoveError('Pick exactly 3 resource cards');
+    const short = shortfall(player.resources, amounts);
+    if (short) throw new IllegalMoveError(short);
+    paid = Object.fromEntries(Object.entries(amounts).filter(([, n]) => n > 0));
+  }
+  payBank(state, seat, paid);
+  addLog(state, { type: 'buyEspionage', seat, paid });
+  // Superspy Academy: take the top 2 and wait for keepEspionage (needs 2 in the deck).
+  if (hasResearch(state, seat, 'superspy') && state.bank.espionage.length >= 2) {
+    state.superspy = { seat, cards: state.bank.espionage.splice(0, 2).map((c) => c.type) };
+    return;
+  }
   const card = state.bank.espionage.shift(); // top of the deck
   player.espionage.push({ type: card.type, roundGiven: state.round }); // usable next round
-  addLog(state, { type: 'buyEspionage', seat, paid: { ...ESPIONAGE_PRICE } });
   addLog(state, { type: 'drewCard', seat, card: card.type, to: seat });
+}
+
+// Superspy Academy (RULES.md §7): while state.superspy is set
+// ({ seat, cards: [type, type] }), that player has paid for an espionage card
+// and must choose which of the 2 to keep; no other move is allowed until then.
+const SUPERSPY_WAIT = 'Pick which espionage card to keep first';
+
+// move: { type: 'keepEspionage', keep: 0 | 1 }. The kept card joins your hand
+// (acquired this round, like a normal purchase); the other goes to the bottom
+// of the deck. Only you learn which was which.
+function keepEspionage(state, seat, move) {
+  const pending = state.superspy;
+  if (!pending || pending.seat !== seat) throw new IllegalMoveError('You have no espionage cards to choose from');
+  if (move.keep !== 0 && move.keep !== 1) throw new IllegalMoveError('Pick card 0 or 1');
+  const kept = pending.cards[move.keep];
+  const other = pending.cards[1 - move.keep];
+  state.players[seat].espionage.push({ type: kept, roundGiven: state.round });
+  state.bank.espionage.push({ type: other, roundGiven: null }); // bottom of the deck
+  delete state.superspy;
+  addLog(state, { type: 'superspyKeep', seat });
+  addLog(state, { type: 'drewCard', seat, card: kept, bottom: other, to: seat });
 }
 
 // ---------------------------------------------------------------------------
@@ -528,7 +788,8 @@ function cheapestRoute(state, seat, planet) {
 
 // Every free colony slot and what it would cost `seat` to build there now.
 // Returns { ok, reason, slots: [{ slot, planet, from, distance, rate, fuel,
-// cost, affordable, reason }] }. ok = you can build somewhere right now.
+// base, discounts, cost, affordable, reason }] }. fuel is before discounts;
+// cost is what you actually pay. ok = you can build somewhere right now.
 // The slot list is filled in even when ok is false, so the HUD can still
 // show prices. buildColony uses this same function, so the highlighted
 // slots and the server always agree.
@@ -540,23 +801,27 @@ export function colonyOptions(state, seat) {
       const slot = `colony:${planet}:${i}`;
       if (state.slots[slot] !== undefined) return; // taken
       const route = cheapestRoute(state, seat, planet);
-      const cost = { ...COLONY_BASE_COST };
-      if (route.fuel) cost.fuel = (cost.fuel ?? 0) + route.fuel;
+      const base = { ...COLONY_BASE_COST };
+      if (route.fuel) base.fuel = (base.fuel ?? 0) + route.fuel;
+      // Lunar Outpost: 1 Fuel off (does nothing when there's no Fuel to pay).
+      const discounts = discountsFor(state, seat, 'colony');
+      const cost = applyDiscounts(base, discounts);
       const short = shortfall(hand, cost);
-      slots.push({ slot, planet, ...route, cost, affordable: !short, reason: short });
+      slots.push({ slot, planet, ...route, base, discounts, cost, affordable: !short, reason: short });
     });
   }
-  return { ...canBuildAny(state, seat, slots), slots };
+  return { ...canPlaceAny(state, seat, slots, 'colony'), slots };
 }
 
-// The "can I press Buy colony at all" part of colonyOptions.
-function canBuildAny(state, seat, slots) {
+// The "can I press the button at all" part of colonyOptions and
+// researchOptions. `what` is 'colony' or 'research', for the wording.
+function canPlaceAny(state, seat, slots, what) {
   if (state.phase !== 'play' || state.currentSeat !== seat) return { ok: false, reason: 'Only on your turn' };
   if (shipsLeft(state, seat) === 0) return { ok: false, reason: 'You have no ships left' };
-  if (!slots.length) return { ok: false, reason: 'Every colony is taken' };
+  if (!slots.length) return { ok: false, reason: what === 'colony' ? 'Every colony is taken' : 'Every research is owned' };
   if (!slots.some((s) => s.affordable)) {
     const cheapest = slots.reduce((a, b) => (sumResources(b.cost) < sumResources(a.cost) ? b : a));
-    return { ok: false, reason: `Can't afford a colony yet. Cheapest: ${cheapest.reason.replace(/^Need/, 'need')}` };
+    return { ok: false, reason: `Can't afford ${what === 'colony' ? 'a colony' : 'any research'} yet. Cheapest: ${cheapest.reason.replace(/^Need/, 'need')}` };
   }
   return { ok: true, reason: null };
 }
@@ -576,12 +841,113 @@ function buildColony(state, seat, { slot }) {
 }
 
 // ---------------------------------------------------------------------------
+// Research (RULES.md §7)
+// ---------------------------------------------------------------------------
+
+// Can `seat` use research `id` (e.g. 'executive') right now? True if they
+// own it, or if they played Hack the Planet this turn and someone else owned
+// it at that moment (state.hacked = { seat, research: [ids] }, cleared at
+// the end of the turn). Every power checks through here.
+export function hasResearch(state, seat, id) {
+  if (state.slots[`research:${id}`] === seat) return true;
+  return state.hacked?.seat === seat && state.hacked.research.includes(id);
+}
+
+// Research ids owned by players other than `seat`.
+function researchOwnedByOthers(state, seat) {
+  return RESEARCH.flatMap((t) => t.items).map((r) => r.id).filter((id) => {
+    const owner = state.slots[`research:${id}`];
+    return owner !== undefined && owner !== seat;
+  });
+}
+
+// Cost discounts from research powers, by what they make cheaper.
+// Each entry: [research id, amounts taken off]. A discount only counts if
+// `seat` owns that research (hasResearch).
+const DISCOUNTS = {
+  research: [['hadron', { water: 1 }]], // X-Large Hadron Collider
+  colony: [['lunar', { fuel: 1 }]], // Lunar Outpost
+  espionage: [['ganymede', { iron: 1 }]], // Ganymede Station (activation cost)
+};
+
+// The discounts `seat` gets on `what` ('research', ...), for showing in the
+// HUD: [{ research: 'hadron', amounts: { water: 1 } }].
+function discountsFor(state, seat, what) {
+  return (DISCOUNTS[what] ?? [])
+    .filter(([id]) => hasResearch(state, seat, id))
+    .map(([id, amounts]) => ({ research: id, amounts }));
+}
+
+// `base` minus every discount in `discounts`, never below 0. Resources that
+// end up at 0 are left out, so { water: 0 } never shows up as a price.
+function applyDiscounts(base, discounts) {
+  const cost = { ...base };
+  for (const { amounts } of discounts) {
+    for (const [r, n] of Object.entries(amounts)) cost[r] = Math.max(0, (cost[r] ?? 0) - n);
+  }
+  for (const r of Object.keys(cost)) if (cost[r] === 0) delete cost[r];
+  return cost;
+}
+
+// What `seat` would pay for research `id`: its tier's cost minus any
+// research discounts (X-Large Hadron Collider: 1 Water off).
+export function researchCost(state, seat, id) {
+  return applyDiscounts(researchInfo(id).cost, discountsFor(state, seat, 'research'));
+}
+
+// Every research nobody owns, and what it would cost `seat` now.
+// Returns { ok, reason, slots: [{ slot, id, tier, base, discounts, cost, affordable, reason }] },
+// the same shape as colonyOptions, so the HUD treats both the same way.
+// Any tier, any order (§7).
+export function researchOptions(state, seat) {
+  const hand = state.players[seat].resources;
+  const slots = [];
+  for (const { tier, items } of RESEARCH) {
+    for (const { id } of items) {
+      const slot = `research:${id}`;
+      if (state.slots[slot] !== undefined) continue; // one owner each
+      const cost = researchCost(state, seat, id);
+      const short = shortfall(hand, cost);
+      // base + discounts are for the HUD's breakdown; cost is what you pay.
+      const base = { ...researchInfo(id).cost };
+      const discounts = discountsFor(state, seat, 'research');
+      slots.push({ slot, id, tier, base, discounts, cost, affordable: !short, reason: short });
+    }
+  }
+  return { ...canPlaceAny(state, seat, slots, 'research'), slots };
+}
+
+// move: { type: 'buyResearch', id: 'lunar' }. Pay the cost to the Bank and
+// put a ship on the research's slot.
+function buyResearch(state, seat, { id }) {
+  const { ok, reason, slots } = researchOptions(state, seat);
+  if (!ok) throw new IllegalMoveError(reason);
+  const option = slots.find((s) => s.id === id);
+  if (!option) throw new IllegalMoveError('Pick a research nobody owns');
+  if (!option.affordable) throw new IllegalMoveError(option.reason);
+  payBank(state, seat, option.cost);
+  state.slots[option.slot] = seat;
+  addLog(state, { type: 'buyResearch', seat, research: id, paid: option.cost });
+  checkWin(state, seat);
+}
+
+// ---------------------------------------------------------------------------
 // Small helpers for the effects
 // ---------------------------------------------------------------------------
 
 // The other seats, in turn order after `seat`.
 function otherSeats(state, seat) {
   return Array.from({ length: SEATS - 1 }, (_, k) => (seat + 1 + k) % SEATS);
+}
+
+// Silver Shield Initiative: this seat's resource and espionage cards can't be stolen.
+function isShielded(state, seat) {
+  return hasResearch(state, seat, 'silverShield');
+}
+
+// The other seats whose cards `seat` is allowed to steal.
+function stealableSeats(state, seat) {
+  return otherSeats(state, seat).filter((s) => !isShielded(state, s));
 }
 
 function sumResources(amounts) {
@@ -646,6 +1012,7 @@ function checkWin(state, seat) {
 
 // RULES.md §13.2-13.3. Changes `state` in place (it's already the copy).
 function endTurn(state, seat) {
+  delete state.hacked; // Hack the Planet lasts until the end of your turn
   const gained = collectResources(state, seat);
   addLog(state, { type: 'collect', seat, gained });
 
@@ -768,6 +1135,14 @@ export function isGameOver(state) {
 //   - your own espionage cards say whether you can activate them now, and
 //     `actions` says which player-bar buttons you can use
 //   - `you` is your seat number
+// While something locks the turn (Superspy choice, open trade offer), every
+// action is off with the reason (applyMove refuses them too).
+function blockWhileLocked(state, actions) {
+  const lock = lockOf(state);
+  if (!lock) return actions;
+  return Object.fromEntries(Object.entries(actions).map(([k, a]) => [k, { ...a, ok: false, reason: lock.reason }]));
+}
+
 export function getPlayerView(state, playerId) {
   const you = seatOf(state, playerId);
   const { rng, bank, ...rest } = structuredClone(state);
@@ -783,11 +1158,32 @@ export function getPlayerView(state, playerId) {
       resources: seat === you ? p.resources : null,
       // Your own cards come with `activation` ({ ok, reason }) so the HUD
       // can enable the Activate button without knowing the rules itself.
-      espionage: seat === you ? p.espionage.map((card, i) => ({ ...card, activation: canActivate(state, seat, i) })) : null,
+      // Each also carries what it costs YOU to activate (cost, after
+      // discounts) and which research discounts apply, for the card badge.
+      espionage: seat === you ? p.espionage.map((card, i) => ({
+        ...card,
+        activation: lockOf(state) ? { ok: false, reason: lockOf(state).reason } : canActivate(state, seat, i),
+        cost: activationCost(state, seat, card.type),
+        discounts: discountsFor(state, seat, 'espionage'),
+      })) : null,
     })),
     bank: { resources: bank.resources, nukes: bank.nukes, espionageCount: bank.espionage.length },
+    // Superspy Academy: everyone sees that a choice is pending; only the
+    // chooser sees the 2 cards.
+    superspy: state.superspy
+      ? { seat: state.superspy.seat, cards: state.superspy.seat === you ? [...state.superspy.cards] : null }
+      : null,
     // Which of the player bar's buttons you can use right now, and why not.
-    actions: you === -1 ? {} : { buyEspionage: canBuyEspionage(state, you), buildColony: colonyOptions(state, you) },
+    actions: you === -1 ? {} : {
+      ...blockWhileLocked(state, {
+        buyEspionage: canBuyEspionage(state, you),
+        buildColony: colonyOptions(state, you),
+        buyResearch: researchOptions(state, you),
+        trade: canTrade(state, you),
+      }),
+      // Only for a player an open offer was sent to.
+      respondTrade: tradeResponseOptions(state, you),
+    },
     log: rest.log.filter((entry) => entry.to === undefined || entry.to === you),
   };
 }

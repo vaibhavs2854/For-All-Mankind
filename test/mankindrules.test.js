@@ -4,7 +4,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ORBITS, COLONIES } from '../shared/board-data.js';
+import { ORBITS, COLONIES, RESEARCH } from '../shared/board-data.js';
 
 import {
   createInitialState,
@@ -16,8 +16,14 @@ import {
   shipsLeft,
   totalCards,
   canActivate,
+  canTrade,
+  expireTrade,
+  activationCost,
   canBuyEspionage,
   colonyOptions,
+  researchOptions,
+  researchCost,
+  hasResearch,
   rulerDistance,
   fuelRate,
   COLONY_BASE_COST,
@@ -330,11 +336,90 @@ describe('activating espionage cards', () => {
     assert.deepEqual(after.log.at(-1), { round: 2, type: 'activate', seat: 0, card: 'secretNuclear', paid: { iron: 3 } });
   });
 
+  describe('Ganymede Station', () => {
+    test('owning it takes 1 Iron off every activation cost', () => {
+      const state = ready();
+      state.slots['research:ganymede'] = 0;
+      assert.deepEqual(activationCost(state, 0, 'secretNuclear'), { iron: 2 });
+      assert.deepEqual(activationCost(state, 0, 'doubleAgents'), { iron: 1 });
+      assert.deepEqual(activationCost(state, 0, 'insiderTrading'), {}, '1 Iron cards become free');
+      assert.deepEqual(activationCost(state, 1, 'secretNuclear'), { iron: 3 }, 'only for its owner');
+    });
+
+    test('you pay the discounted cost, and it can make a card usable', () => {
+      const state = ready();
+      state.slots['research:ganymede'] = 0;
+      state.bank.resources.iron += state.players[0].resources.iron - 2;
+      state.players[0].resources.iron = 2; // not enough for 3, enough for 2
+      assert.equal(canActivate(state, 0, 0).ok, true);
+      const after = applyMove(state, 'p1', activate());
+      assert.deepEqual(after.log.at(-1).paid, { iron: 2 });
+      assert.equal(after.players[0].resources.iron, 0);
+      assertResourcesConserved(after);
+    });
+
+    test('a free card can be used with no Iron at all', () => {
+      const state = ready();
+      state.slots['research:ganymede'] = 0;
+      state.players[0].espionage = [{ type: 'insiderTrading', roundGiven: 1 }];
+      state.bank.resources.iron += state.players[0].resources.iron;
+      state.players[0].resources.iron = 0;
+      const after = applyMove(state, 'p1', { ...activate(), take: { water: 2, fuel: 1 } });
+      assert.deepEqual(after.log.at(-1).paid, {});
+      assertResourcesConserved(after);
+    });
+
+    test('your view shows each card\'s cost after the discount', () => {
+      const state = ready();
+      state.slots['research:ganymede'] = 0;
+      const [card] = getPlayerView(state, 'p1').players[0].espionage;
+      assert.deepEqual(card.cost, { iron: 2 });
+      assert.deepEqual(card.discounts, [{ research: 'ganymede', amounts: { iron: 1 } }]);
+      assert.deepEqual(getPlayerView(ready(), 'p1').players[0].espionage[0].cost, { iron: 3 });
+    });
+  });
+
   test('not in the same round you got it', () => {
     const state = newGame(); // round 1, card received in round 1
     state.players[0].resources.iron = 5;
     assert.deepEqual(canActivate(state, 0, 0), { ok: false, reason: 'Usable from round 2' });
     assert.throws(() => applyMove(state, 'p1', activate()), IllegalMoveError);
+  });
+
+  describe('Executive Privilege', () => {
+    function fresh(owner = 0) {
+      const state = newGame(); // round 1, card received in round 1
+      state.bank.resources.iron -= 5 - state.players[0].resources.iron;
+      state.players[0].resources.iron = 5;
+      state.slots['research:executive'] = owner;
+      return state;
+    }
+
+    test('lets you activate a card the same round you got it', () => {
+      const state = fresh();
+      assert.equal(canActivate(state, 0, 0).ok, true);
+      const after = applyMove(state, 'p1', activate());
+      assert.equal(after.players[0].nukes, 1);
+      assert.deepEqual(after.players[0].discard.map((c) => c.type), ['secretNuclear']);
+    });
+
+    test('a card bought this turn is usable right away', () => {
+      const state = fresh();
+      Object.assign(state.players[0].resources, { water: 1, oxygen: 1, fuel: 1 });
+      const after = applyMove(state, 'p1', { type: 'buyEspionage' });
+      assert.equal(after.players[0].espionage.at(-1).roundGiven, 1);
+      const last = after.players[0].espionage.length - 1;
+      assert.notEqual(canActivate(after, 0, last).reason, 'Usable from round 2');
+    });
+
+    test('only for the player who owns it', () => {
+      const state = fresh(1);
+      assert.equal(canActivate(state, 0, 0).reason, 'Usable from round 2');
+    });
+
+    test('your view marks the new card as ready', () => {
+      assert.deepEqual(getPlayerView(fresh(), 'p1').players[0].espionage[0].activation, { ok: true });
+    });
   });
 
   test('not without enough Iron', () => {
@@ -351,9 +436,9 @@ describe('activating espionage cards', () => {
     assert.throws(() => applyMove(state, 'p1', activate('0')), IllegalMoveError);
   });
 
-  test('not a card whose effect is not built yet', () => {
+  test('not a card type with no effect (e.g. from an old save)', () => {
     const state = ready();
-    state.players[0].espionage.push({ type: 'hackThePlanet', roundGiven: 1 });
+    state.players[0].espionage.push({ type: 'mysteryCard', roundGiven: 1 });
     assert.equal(canActivate(state, 0, 1).reason, "This card's effect isn't built yet");
     assert.throws(() => applyMove(state, 'p1', activate(1)), IllegalMoveError);
   });
@@ -453,6 +538,48 @@ describe('espionage card effects', () => {
     });
   });
 
+  describe('Silver Shield Initiative', () => {
+    test('"Misplaced" Shipments skips a shielded player and logs who was protected', () => {
+      const before = holding('misplacedShipments');
+      before.slots['research:silverShield'] = 2;
+      const after = play(before);
+      assert.equal(totalCards(after.players[2]), totalCards(before.players[2]));
+      const entry = after.log.find((e) => e.type === 'activate');
+      assert.deepEqual(entry.from, [1, 3]);
+      assert.deepEqual(entry.shielded, [2]);
+      assert.ok(!after.log.some((e) => e.type === 'stoleResource' && e.victim === 2));
+      assertResourcesConserved(after);
+    });
+
+    test('"Misplaced" Shipments is blocked when only shielded players have cards', () => {
+      const state = holding('misplacedShipments');
+      state.slots['research:silverShield'] = 2;
+      for (const s of [1, 3]) state.players[s].resources = { iron: 0, oxygen: 0, water: 0, fuel: 0 };
+      assert.equal(canActivate(state, 0, 0).reason, 'Silver Shield protects everyone who has resource cards');
+    });
+
+    test('Double Agents cannot target a shielded player', () => {
+      const state = holding('doubleAgents');
+      state.slots['research:silverShield'] = 2;
+      assert.deepEqual(canActivate(state, 0, 0).targets, [1, 3].filter((s) => state.players[s].espionage.length));
+      assert.throws(() => play(state, { target: 2 }), /Pick a player/);
+    });
+
+    test('Double Agents is blocked when only shielded players have cards', () => {
+      const state = holding('doubleAgents');
+      state.slots['research:silverShield'] = 2;
+      for (const s of [1, 3]) state.players[s].espionage = [];
+      state.players[2].espionage = [{ type: 'secretNuclear', roundGiven: 1 }];
+      assert.equal(canActivate(state, 0, 0).reason, 'Silver Shield protects everyone who has espionage cards');
+    });
+
+    test('owning it does not stop you from stealing', () => {
+      const state = holding('misplacedShipments');
+      state.slots['research:silverShield'] = 0;
+      assert.deepEqual(play(state).log.find((e) => e.type === 'activate').from, [1, 2, 3]);
+    });
+  });
+
   describe('Double Agents', () => {
     test('steals a random card from the chosen player; it is new (1-round wait)', () => {
       const before = holding('doubleAgents');
@@ -490,9 +617,58 @@ describe('espionage card effects', () => {
       assert.equal(canActivate(state, 0, 0).ok, false);
       state.players[0].discard.push({ type: 'insiderTrading', roundGiven: 0, roundUsed: 1 }); // your own: no
       state.players[1].discard.push({ type: 'reverseEngineering', roundGiven: 0, roundUsed: 1 }); // itself: no
-      state.players[2].discard.push({ type: 'hackThePlanet', roundGiven: 0, roundUsed: 1 }); // not built: no
+      state.players[2].discard.push({ type: 'hackThePlanet', roundGiven: 0, roundUsed: 1 }); // nobody owns research: unusable
       assert.equal(canActivate(state, 0, 0).ok, false);
       assert.throws(() => play(state, { copy: 'insiderTrading', take: { iron: 3 } }), IllegalMoveError);
+    });
+  });
+
+  describe('Hack the Planet', () => {
+    // Seat 1 owns Lunar Outpost and Executive Privilege; seat 2 owns Hadron.
+    function hacker() {
+      const state = holding('hackThePlanet');
+      state.slots['research:lunar'] = 1;
+      state.slots['research:executive'] = 1;
+      state.slots['research:hadron'] = 2;
+      state.slots['research:yeti'] = 0; // already yours
+      return state;
+    }
+
+    test('costs 2 Iron and borrows every research other players own', () => {
+      const before = hacker();
+      assert.deepEqual(canActivate(before, 0, 0).borrow, ['hadron', 'lunar', 'executive']);
+      const after = play(before);
+      assert.equal(after.players[0].resources.iron, 4);
+      assert.deepEqual(after.hacked, { seat: 0, research: ['hadron', 'lunar', 'executive'] });
+      assert.deepEqual(after.log.find((e) => e.type === 'activate').borrowed, ['hadron', 'lunar', 'executive']);
+      for (const id of ['hadron', 'lunar', 'executive', 'yeti']) assert.equal(hasResearch(after, 0, id), true, id);
+      assert.equal(hasResearch(after, 0, 'ganymede'), false, 'nobody owns it');
+      assert.equal(hasResearch(after, 1, 'hadron'), false, 'only the hacker borrows');
+    });
+
+    test('the borrowed powers work: research discount and Executive Privilege', () => {
+      const after = play(hacker());
+      assert.deepEqual(researchCost(after, 0, 'ganymede'), { iron: 1, fuel: 1, oxygen: 1, water: 2 });
+      after.players[0].espionage.push({ type: 'secretNuclear', roundGiven: after.round });
+      assert.equal(canActivate(after, 0, 0).ok, true, 'a card from this round is usable');
+    });
+
+    test('lasts until the end of your turn', () => {
+      const after = applyMove(play(hacker()), 'p1', { type: 'endTurn' });
+      assert.equal(after.hacked, undefined);
+      assert.equal(hasResearch(after, 0, 'hadron'), false);
+    });
+
+    test('ownership is a snapshot from when you played it', () => {
+      const after = play(hacker());
+      delete after.slots['research:hadron']; // e.g. nuked later this turn
+      assert.equal(hasResearch(after, 0, 'hadron'), true);
+    });
+
+    test('not when nobody else owns a research you lack', () => {
+      const state = holding('hackThePlanet');
+      state.slots['research:hadron'] = 0;
+      assert.equal(canActivate(state, 0, 0).reason, 'No other player owns a research you could borrow');
     });
   });
 
@@ -573,7 +749,7 @@ describe('buying espionage cards', () => {
     const state = withResources(1);
     state.players[0].resources.water = 0;
     state.players[0].resources.oxygen = 0;
-    assert.deepEqual(canBuyEspionage(state, 0), { ok: false, reason: 'Need 1 more Oxygen and 1 more Water' });
+    assert.deepEqual(canBuyEspionage(state, 0), { ok: false, reason: 'Need 1 more Oxygen and 1 more Water', priceOk: false, yeti: false });
     assert.throws(() => applyMove(state, 'p1', buy), /Need 1 more Oxygen/);
   });
 
@@ -591,8 +767,124 @@ describe('buying espionage cards', () => {
     assert.equal(canBuyEspionage(state, 0).reason, 'The espionage deck is empty');
   });
 
+  describe('Y.E.T.I. Institute', () => {
+    // Seat 0 owns Y.E.T.I. and holds only Fuel: can't pay the normal price.
+    function yeti(fuel = 3) {
+      const state = withResources(0);
+      state.players[0].resources.fuel = fuel;
+      state.bank.resources.fuel -= fuel;
+      state.slots['research:yeti'] = 0;
+      return state;
+    }
+
+    test('pay any 3 resource cards instead of the normal price', () => {
+      const before = yeti();
+      assert.deepEqual(canBuyEspionage(before, 0), { ok: true, priceOk: false, yeti: true });
+      const after = applyMove(before, 'p1', { ...buy, pay: { fuel: 3 } });
+      assert.equal(after.players[0].resources.fuel, 0);
+      assert.equal(after.players[0].espionage.length, before.players[0].espionage.length + 1);
+      assert.deepEqual(after.log.find((e) => e.type === 'buyEspionage').paid, { fuel: 3 });
+      assertResourcesConserved(after);
+    });
+
+    test('the normal price still works', () => {
+      const state = withResources(2);
+      state.slots['research:yeti'] = 0;
+      const after = applyMove(state, 'p1', buy);
+      assert.deepEqual(after.log.find((e) => e.type === 'buyEspionage').paid, { iron: 1, water: 1, oxygen: 1 });
+    });
+
+    test('must be exactly 3 cards you have', () => {
+      const state = yeti();
+      assert.throws(() => applyMove(state, 'p1', { ...buy, pay: { fuel: 2 } }), /exactly 3/);
+      assert.throws(() => applyMove(state, 'p1', { ...buy, pay: { fuel: 4 } }), /exactly 3/);
+      assert.throws(() => applyMove(state, 'p1', { ...buy, pay: { fuel: 2, iron: 1 } }), /Need 1 more Iron/);
+      assert.throws(() => applyMove(state, 'p1', { ...buy, pay: { fuel: -1, iron: 4 } }), IllegalMoveError);
+      assert.throws(() => applyMove(state, 'p1', buy), /Need 1 more/);
+    });
+
+    test('fewer than 3 cards: not enough either way', () => {
+      assert.deepEqual(canBuyEspionage(yeti(2), 0), {
+        ok: false, reason: 'Need 1 more Iron and 1 more Oxygen and 1 more Water (or any 3 cards with Y.E.T.I.)', priceOk: false, yeti: true,
+      });
+    });
+
+    test('only for the player who owns it', () => {
+      const state = yeti();
+      state.slots['research:yeti'] = 1;
+      assert.equal(canBuyEspionage(state, 0).ok, false);
+      assert.throws(() => applyMove(state, 'p1', { ...buy, pay: { fuel: 3 } }), IllegalMoveError);
+      const rich = withResources(2);
+      assert.throws(() => applyMove(rich, 'p1', { ...buy, pay: { fuel: 2, iron: 1 } }), /Only Y.E.T.I./);
+    });
+  });
+
+  describe('Superspy Academy', () => {
+    function spy(n = 2) {
+      const state = withResources(n);
+      state.slots['research:superspy'] = 0;
+      return state;
+    }
+    const top2 = (state) => state.bank.espionage.slice(0, 2).map((c) => c.type);
+
+    test('buying shows you the top 2 cards and waits for your pick', () => {
+      const before = spy();
+      const [a, b] = top2(before);
+      const after = applyMove(before, 'p1', buy);
+      assert.deepEqual(after.superspy, { seat: 0, cards: [a, b] });
+      assert.equal(after.bank.espionage.length, before.bank.espionage.length - 2);
+      assert.equal(after.players[0].espionage.length, before.players[0].espionage.length);
+      assert.equal(after.players[0].resources.iron, 1, 'already paid');
+    });
+
+    test('keep one: it joins your hand, the other goes to the bottom of the deck', () => {
+      const before = spy();
+      const [a, b] = top2(before);
+      const after = applyMove(applyMove(before, 'p1', buy), 'p1', { type: 'keepEspionage', keep: 1 });
+      assert.equal(after.superspy, undefined);
+      assert.deepEqual(after.players[0].espionage.at(-1), { type: b, roundGiven: 1 });
+      assert.equal(after.bank.espionage.at(-1).type, a);
+      assert.equal(after.bank.espionage.length, before.bank.espionage.length - 1);
+      const mine = after.log.filter((e) => e.to === 0 && e.type === 'drewCard').at(-1);
+      assert.deepEqual([mine.card, mine.bottom], [b, a]);
+    });
+
+    test('nothing else is allowed until you pick', () => {
+      const choosing = applyMove(spy(), 'p1', buy);
+      for (const move of [{ type: 'endTurn' }, buy, { type: 'buyResearch', id: 'hadron' }]) {
+        assert.throws(() => applyMove(choosing, 'p1', move), /Pick which espionage card to keep first/);
+      }
+      assert.throws(() => applyMove(choosing, 'p1', { type: 'keepEspionage', keep: 2 }), IllegalMoveError);
+      assert.throws(() => applyMove(spy(), 'p1', { type: 'keepEspionage', keep: 0 }), /no espionage cards to choose/);
+    });
+
+    test('only you see the 2 cards; your actions say why they are off', () => {
+      const choosing = applyMove(spy(), 'p1', buy);
+      const mine = getPlayerView(choosing, 'p1');
+      assert.deepEqual(mine.superspy.cards, choosing.superspy.cards);
+      assert.equal(mine.actions.buyResearch.ok, false);
+      assert.equal(mine.actions.buyEspionage.reason, 'Pick which espionage card to keep first');
+      assert.equal(mine.players[0].espionage[0].activation.ok, false);
+      const theirs = getPlayerView(choosing, 'p2');
+      assert.deepEqual(theirs.superspy, { seat: 0, cards: null });
+      assert.ok(!JSON.stringify(theirs.log).includes(choosing.superspy.cards[0] + '"'), 'no card names leak');
+    });
+
+    test('with only 1 card left in the deck you just draw it', () => {
+      const state = spy();
+      state.bank.espionage = state.bank.espionage.slice(0, 1);
+      const after = applyMove(state, 'p1', buy);
+      assert.equal(after.superspy, undefined);
+      assert.equal(after.bank.espionage.length, 0);
+    });
+
+    test('without it, buying draws straight away', () => {
+      assert.equal(applyMove(withResources(2), 'p1', buy).superspy, undefined);
+    });
+  });
+
   test('your view says whether you can buy', () => {
-    assert.deepEqual(getPlayerView(withResources(1), 'p1').actions.buyEspionage, { ok: true });
+    assert.deepEqual(getPlayerView(withResources(1), 'p1').actions.buyEspionage, { ok: true, priceOk: true, yeti: false });
     assert.equal(getPlayerView(withResources(1), 'p2').actions.buyEspionage.reason, 'Only on your turn');
   });
 });
@@ -727,6 +1019,48 @@ describe('colonies', () => {
     });
   });
 
+  describe('Lunar Outpost', () => {
+    test('owning it takes 1 Fuel off a colony', () => {
+      const state = setup();
+      state.slots['research:lunar'] = 0;
+      const venus = optionFor(state, 'colony:venus:0'); // 1 unit from Earth: 1 Fuel
+      assert.equal(venus.fuel, 1, 'fuel is the distance cost before the discount');
+      assert.deepEqual(venus.cost, COLONY_BASE_COST, '1 - 1 = no Fuel at all');
+      assert.deepEqual(venus.base, { ...COLONY_BASE_COST, fuel: 1 });
+      assert.deepEqual(venus.discounts, [{ research: 'lunar', amounts: { fuel: 1 } }]);
+    });
+
+    test('only for its owner', () => {
+      const state = setup();
+      state.slots['research:lunar'] = 1;
+      assert.equal(optionFor(state, 'colony:venus:0').cost.fuel, 1);
+      assert.deepEqual(optionFor(state, 'colony:venus:0').discounts, []);
+    });
+
+    test('outer planets: 1 off the doubled cost', () => {
+      const state = setup();
+      state.slots['research:lunar'] = 0;
+      const jupiter = optionFor(state, 'colony:jupiter:0');
+      assert.equal(jupiter.cost.fuel, jupiter.fuel - 1);
+    });
+
+    test('does nothing on a planet where you already have a colony', () => {
+      const state = setup();
+      state.slots['research:lunar'] = 0;
+      state.slots['colony:mars:0'] = 0;
+      assert.deepEqual(optionFor(state, 'colony:mars:1').cost, COLONY_BASE_COST);
+    });
+
+    test('you pay the discounted price', () => {
+      const state = setup();
+      state.slots['research:lunar'] = 0;
+      const after = applyMove(state, 'p1', build('colony:venus:1'));
+      assert.deepEqual(after.log.at(-1).paid, COLONY_BASE_COST);
+      assert.equal(after.players[0].resources.fuel, 10);
+      assertResourcesConserved(after);
+    });
+  });
+
   describe('buildColony', () => {
     test('pays base + fuel to the Bank, places your ship and logs it', () => {
       const before = setup();
@@ -763,5 +1097,292 @@ describe('colonies', () => {
       assert.equal(after.winner, 0);
       assert.equal(after.phase, 'finish');
     });
+  });
+});
+
+describe('research', () => {
+  const buy = (id) => ({ type: 'buyResearch', id });
+  // Round 1, seat 0 to move, with exactly `n` of every resource.
+  function setup(n = 10) {
+    const state = newGame();
+    const me = state.players[0];
+    for (const r of RESOURCE_IDS) {
+      state.bank.resources[r] -= n - me.resources[r];
+      me.resources[r] = n;
+    }
+    return state;
+  }
+  const ALL_IDS = RESEARCH.flatMap((t) => t.items.map((r) => r.id));
+
+  test('costs 1 Iron, 1 Fuel, 1 Oxygen plus 1/2/3 Water by tier', () => {
+    const state = setup();
+    assert.deepEqual(researchCost(state, 0, 'hadron'), { iron: 1, fuel: 1, oxygen: 1, water: 1 });
+    assert.deepEqual(researchCost(state, 0, 'lunar'), { iron: 1, fuel: 1, oxygen: 1, water: 2 });
+    assert.deepEqual(researchCost(state, 0, 'executive'), { iron: 1, fuel: 1, oxygen: 1, water: 3 });
+  });
+
+  describe('X-Large Hadron Collider', () => {
+    test('owning it takes 1 Water off every other research', () => {
+      const state = setup();
+      state.slots['research:hadron'] = 0;
+      assert.deepEqual(researchCost(state, 0, 'lunar'), { iron: 1, fuel: 1, oxygen: 1, water: 1 });
+      assert.deepEqual(researchCost(state, 0, 'executive'), { iron: 1, fuel: 1, oxygen: 1, water: 2 });
+      assert.deepEqual(researchCost(state, 1, 'lunar').water, 2, 'only for its owner');
+    });
+
+    test('a tier 1 research then costs no Water at all', () => {
+      const state = setup();
+      state.slots['research:hadron'] = 0;
+      assert.deepEqual(researchCost(state, 0, 'silverShield'), { iron: 1, fuel: 1, oxygen: 1 });
+    });
+
+    test('you pay the discounted price', () => {
+      const state = setup();
+      state.slots['research:hadron'] = 0;
+      const after = applyMove(state, 'p1', buy('executive'));
+      assert.deepEqual(after.log.at(-1).paid, { iron: 1, fuel: 1, oxygen: 1, water: 2 });
+      assert.equal(after.players[0].resources.water, 8);
+      assertResourcesConserved(after);
+    });
+
+    test('the discount can make a research affordable', () => {
+      const state = setup(1);
+      state.slots['research:hadron'] = 0;
+      assert.equal(researchOptions(state, 0).slots.find((s) => s.id === 'lunar').affordable, true);
+    });
+
+    test('options show the base price and the discount for the HUD', () => {
+      const state = setup();
+      state.slots['research:hadron'] = 0;
+      const lunar = researchOptions(state, 0).slots.find((s) => s.id === 'lunar');
+      assert.deepEqual(lunar.base, { iron: 1, fuel: 1, oxygen: 1, water: 2 });
+      assert.deepEqual(lunar.discounts, [{ research: 'hadron', amounts: { water: 1 } }]);
+      assert.deepEqual(researchOptions(setup(), 0).slots[0].discounts, []);
+    });
+
+    test('no discount on the Collider itself (you don\'t own it yet)', () => {
+      const after = applyMove(setup(), 'p1', buy('hadron'));
+      assert.equal(after.log.at(-1).paid.water, 1);
+    });
+  });
+
+  test('lists all 9 at the start, any tier', () => {
+    const { ok, slots } = researchOptions(setup(), 0);
+    assert.equal(ok, true);
+    assert.deepEqual(slots.map((s) => s.id), ALL_IDS);
+    assert.ok(slots.every((s) => s.affordable));
+  });
+
+  test('buying pays the Bank, places your ship, gives 1 VP and logs it', () => {
+    const after = applyMove(setup(), 'p1', buy('executive'));
+    assert.equal(after.slots['research:executive'], 0);
+    assert.equal(hasResearch(after, 0, 'executive'), true);
+    assert.equal(hasResearch(after, 1, 'executive'), false);
+    assert.deepEqual(after.players[0].resources, { iron: 9, oxygen: 9, water: 7, fuel: 9 });
+    assertResourcesConserved(after);
+    assert.equal(vpOf(after, 0), 2);
+    assert.deepEqual(after.log.at(-1), { round: 1, type: 'buyResearch', seat: 0, research: 'executive', paid: { iron: 1, fuel: 1, oxygen: 1, water: 3 } });
+    assert.equal(after.currentSeat, 0); // your turn continues
+  });
+
+  test('each research has one owner', () => {
+    const state = setup();
+    state.slots['research:lunar'] = 1;
+    assert.equal(researchOptions(state, 0).slots.some((s) => s.id === 'lunar'), false);
+    assert.throws(() => applyMove(state, 'p1', buy('lunar')), /Pick a research nobody owns/);
+    assert.throws(() => applyMove(state, 'p1', buy('nonsense')), /Pick a research nobody owns/);
+  });
+
+  test('says what is missing; tier 1 can be affordable when tier 3 is not', () => {
+    const state = setup(1); // 1 of everything: only tier 1 (1 Water)
+    const { ok, slots } = researchOptions(state, 0);
+    assert.equal(ok, true);
+    assert.deepEqual(slots.filter((s) => s.affordable).map((s) => s.tier), [1, 1, 1]);
+    assert.equal(slots.find((s) => s.id === 'executive').reason, 'Need 2 more Water');
+    assert.throws(() => applyMove(state, 'p1', buy('executive')), /Need 2 more Water/);
+  });
+
+  test('not on someone else\'s turn, not with no ships, not when broke', () => {
+    assert.equal(researchOptions(setup(), 1).reason, 'Only on your turn');
+    assert.match(researchOptions(setup(0), 0).reason, /^Can't afford any research yet/);
+    const full = setup();
+    for (let i = 0; i < SHIPS_PER_PLAYER - 1; i++) full.slots[`colony:fake:${i}`] = 0;
+    assert.equal(researchOptions(full, 0).reason, 'You have no ships left');
+  });
+
+  test('your view carries the options', () => {
+    const state = setup();
+    assert.equal(getPlayerView(state, 'p1').actions.buyResearch.slots.length, 9);
+    assert.equal(getPlayerView(state, 'p2').actions.buyResearch.reason, 'Only on your turn');
+  });
+
+  test('buying your 10th ship wins', () => {
+    const state = setup();
+    for (let i = 0; i < SHIPS_PER_PLAYER - 2; i++) state.slots[`colony:fake:${i}`] = 0;
+    const after = applyMove(state, 'p1', buy('hadron'));
+    assert.equal(after.winner, 0);
+  });
+});
+
+describe('trading with the Bank', () => {
+  // Round 1, seat 0 to move, with exactly `n` of every resource.
+  function setup(n = 6) {
+    const state = newGame();
+    const me = state.players[0];
+    for (const r of RESOURCE_IDS) {
+      state.bank.resources[r] -= n - me.resources[r];
+      me.resources[r] = n;
+    }
+    return state;
+  }
+  const trade = (give, get) => ({ type: 'tradeBank', give, get });
+
+  test('3 of one resource for 1 of your choice', () => {
+    const before = setup();
+    const after = applyMove(before, 'p1', trade({ iron: 3 }, { water: 1 }));
+    assert.equal(after.players[0].resources.iron, 3);
+    assert.equal(after.players[0].resources.water, 7);
+    assert.equal(after.bank.resources.iron, before.bank.resources.iron + 3);
+    assert.deepEqual(after.log.at(-1), { round: 1, type: 'bankTrade', seat: 0, give: { iron: 3 }, get: { water: 1 }, rate: 3 });
+    assert.equal(after.currentSeat, 0, 'trading does not end your turn');
+    assertResourcesConserved(after);
+  });
+
+  test('bundles: 6 Iron for 2 cards, or 3 Iron + 3 Fuel for 2 different cards', () => {
+    let state = applyMove(setup(), 'p1', trade({ iron: 6 }, { water: 1, oxygen: 1 }));
+    assert.deepEqual(state.players[0].resources, { iron: 0, oxygen: 7, water: 7, fuel: 6 });
+    state = applyMove(setup(), 'p1', trade({ iron: 3, fuel: 3 }, { water: 2 }));
+    assert.deepEqual(state.players[0].resources, { iron: 3, oxygen: 6, water: 8, fuel: 3 });
+  });
+
+  test('illegal Bank trades say why', () => {
+    const state = setup();
+    assert.throws(() => applyMove(state, 'p1', trade({ iron: 2 }, { water: 1 })), /groups of 3/);
+    assert.throws(() => applyMove(state, 'p1', trade({ iron: 2, fuel: 1 }, { water: 1 })), /groups of 3/);
+    assert.throws(() => applyMove(state, 'p1', trade({ iron: 3 }, { water: 2 })), /3 of one resource for each card/);
+    assert.throws(() => applyMove(state, 'p1', trade({ iron: 3 }, { iron: 1 })), /give and receive Iron/);
+    assert.throws(() => applyMove(state, 'p1', trade({ iron: 3 }, {})), /Pick what to receive/);
+    assert.throws(() => applyMove(state, 'p1', trade({ iron: 9 }, { water: 3 })), /only have 6 Iron/);
+    state.bank.resources.water = 0;
+    assert.throws(() => applyMove(state, 'p1', trade({ iron: 3 }, { water: 1 })), /Bank only has 0 Water/);
+    assert.throws(() => applyMove(state, 'p1', trade({ iron: -3 }, { fuel: -1 })), IllegalMoveError);
+    assert.throws(() => applyMove(state, 'p2', trade({ iron: 3 }, { fuel: 1 })), /not your turn/);
+  });
+
+  test('Optimized Shipping Lanes: 2:1', () => {
+    const state = setup();
+    assert.equal(canTrade(state, 0).rate, 3);
+    state.slots['research:shipping'] = 0;
+    assert.equal(canTrade(state, 0).rate, 2);
+    const after = applyMove(state, 'p1', trade({ iron: 4 }, { water: 1, fuel: 1 }));
+    assert.deepEqual(after.players[0].resources, { iron: 2, oxygen: 6, water: 7, fuel: 7 });
+    assert.equal(after.log.at(-1).rate, 2);
+    assert.throws(() => applyMove(state, 'p1', trade({ iron: 3 }, { water: 1 })), /groups of 2/);
+  });
+});
+
+describe('trading with players', () => {
+  // 3 humans (seats 0-2) and a bot (seat 3). Round 1, seat 0 to move;
+  // every human has exactly 4 of every resource.
+  const THREE = [{ id: 'p1', name: 'Alice' }, { id: 'p2', name: 'Bob' }, { id: 'p3', name: 'Cy' }];
+  function setup() {
+    const state = createInitialState(THREE, SEED);
+    for (const seat of [0, 1, 2]) {
+      for (const r of RESOURCE_IDS) {
+        state.bank.resources[r] -= 4 - state.players[seat].resources[r];
+        state.players[seat].resources[r] = 4;
+      }
+    }
+    return state;
+  }
+  const offer = (to, give, get) => ({ type: 'offerTrade', to, give, get });
+  const accept = { type: 'respondTrade', accept: true };
+  const reject = { type: 'respondTrade', accept: false };
+  const open = () => applyMove(setup(), 'p1', offer([1, 2], { iron: 2 }, { water: 1 }));
+
+  test('only other humans can be traded with', () => {
+    assert.deepEqual(canTrade(setup(), 0).partners, [1, 2]);
+    assert.throws(() => applyMove(setup(), 'p1', offer([3], { iron: 1 }, {})), /other human players/);
+    assert.throws(() => applyMove(setup(), 'p1', offer([0], { iron: 1 }, {})), /other human players/);
+    assert.throws(() => applyMove(setup(), 'p1', offer([], { iron: 1 }, {})), /at least one player/);
+  });
+
+  test('making an offer opens it for everyone to see and locks your turn', () => {
+    const state = open();
+    assert.deepEqual(state.trade, { id: 1, from: 0, to: [1, 2], give: { iron: 2 }, get: { water: 1 }, responses: {} });
+    assert.equal(state.players[0].resources.iron, 4, 'nothing moves yet');
+    for (const move of [{ type: 'endTurn' }, { type: 'buyEspionage' }, offer([1], { iron: 1 }, {})]) {
+      assert.throws(() => applyMove(state, 'p1', move), /Finish or cancel your trade offer first/);
+    }
+    const view = getPlayerView(state, 'p1');
+    assert.equal(view.actions.buyEspionage.reason, 'Finish or cancel your trade offer first');
+    assert.equal(view.actions.trade.ok, false);
+    assert.deepEqual(getPlayerView(state, 'p3').trade, state.trade, 'public');
+    const offered = getPlayerView(state, 'p3').log.find((e) => e.type === 'tradeOffer');
+    assert.deepEqual(offered.offeredTo, [1, 2], 'everyone sees the offer in the log');
+  });
+
+  test('bad offers', () => {
+    const state = setup();
+    assert.throws(() => applyMove(state, 'p1', offer([1], {}, {})), /Pick something/);
+    assert.throws(() => applyMove(state, 'p1', offer([1], { iron: 5 }, {})), /Need 1 more Iron/);
+    assert.throws(() => applyMove(state, 'p1', offer([1], { iron: 1 }, { iron: 1 })), /give and receive Iron/);
+    assert.throws(() => applyMove(state, 'p2', offer([0], { iron: 1 }, {})), /not your turn/);
+  });
+
+  test('players it was sent to can accept or reject, on your turn', () => {
+    let state = open();
+    assert.deepEqual(getPlayerView(state, 'p2').actions.respondTrade, { canAccept: true });
+    assert.equal(getPlayerView(state, 'p1').actions.respondTrade, null);
+    state = applyMove(state, 'p2', accept);
+    state = applyMove(state, 'p3', reject);
+    assert.deepEqual(state.trade.responses, { 1: 'accept', 2: 'reject' });
+    assert.throws(() => applyMove(state, 'p2', reject), /already answered/);
+    assert.throws(() => applyMove(setup(), 'p2', accept), /no trade offer for you/);
+  });
+
+  test("you can't accept what you can't pay", () => {
+    const state = open();
+    state.players[1].resources.water = 0;
+    assert.deepEqual(getPlayerView(state, 'p2').actions.respondTrade, { canAccept: false, reason: 'You need 1 more Water' });
+    assert.throws(() => applyMove(state, 'p2', accept), /You need 1 more Water/);
+    assert.ok(applyMove(state, 'p2', reject).trade, 'rejecting is always allowed');
+  });
+
+  test('the offerer picks who to trade with; resources swap', () => {
+    let state = applyMove(applyMove(open(), 'p2', accept), 'p3', accept);
+    assert.throws(() => applyMove(state, 'p1', { type: 'confirmTrade', with: 3 }), /has not accepted/);
+    state = applyMove(state, 'p1', { type: 'confirmTrade', with: 2 });
+    assert.equal(state.trade, undefined);
+    assert.deepEqual([state.players[0].resources.iron, state.players[0].resources.water], [2, 5]);
+    assert.deepEqual([state.players[2].resources.iron, state.players[2].resources.water], [6, 3]);
+    assert.deepEqual(state.players[1].resources, { iron: 4, oxygen: 4, water: 4, fuel: 4 }, 'Bob unchanged');
+    assert.deepEqual(state.log.at(-1), { round: 1, type: 'trade', seat: 0, with: 2, give: { iron: 2 }, get: { water: 1 } });
+    assertResourcesConserved(state);
+    assert.equal(applyMove(state, 'p1', { type: 'endTurn' }).currentSeat, 1, 'unlocked');
+  });
+
+  test('closes when everyone rejects, when cancelled, or when it expires', () => {
+    let state = applyMove(applyMove(open(), 'p2', reject), 'p3', reject);
+    assert.equal(state.trade, undefined);
+    assert.deepEqual(state.log.at(-1), { round: 1, type: 'tradeClosed', seat: 0, reason: 'rejected' });
+
+    state = applyMove(open(), 'p1', { type: 'cancelTrade' });
+    assert.equal(state.trade, undefined);
+    assert.equal(state.log.at(-1).reason, 'cancelled');
+
+    const before = open();
+    assert.equal(expireTrade(before, 99), before, 'a different offer: nothing happens');
+    state = expireTrade(before, before.trade.id);
+    assert.equal(state.trade, undefined);
+    assert.equal(state.log.at(-1).reason, 'expired');
+    assert.equal(state.version, before.version + 1);
+    assert.ok(before.trade, 'the original state is not changed');
+  });
+
+  test('a gift (nothing asked back) works', () => {
+    let state = applyMove(setup(), 'p1', offer([1], { fuel: 2 }, {}));
+    state = applyMove(applyMove(state, 'p2', accept), 'p1', { type: 'confirmTrade', with: 1 });
+    assert.equal(state.players[1].resources.fuel, 6);
   });
 });

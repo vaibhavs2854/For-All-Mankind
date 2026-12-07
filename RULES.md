@@ -227,26 +227,50 @@ Tokens plus the 4 Earth locations.
 ## 7. Research
 
 - Each Research is worth **1 VP** and gives a **special ability**.
-- There are 3 tiers, priced by how strong they are. Costs and powers are in the Field Guide.
+- There are 3 tiers, priced by how strong they are.
 - **You can buy any Research in any order**, from any tier, as long as you can afford it and
   nobody else owns it. Each Research has only one owner.
 
-| Tier | Research |
+### Costs
+
+Every tier costs 1 IRON + 1 FUEL + 1 OXYGEN, plus more WATER the higher the tier.
+
+| Tier | Cost |
 |---|---|
-| 1 | X-Large Hadron Collider · Silver Shield Initiative · International Friendship Station |
-| 2 | Y.E.T.I. Institute · Lunar Outpost · Superspy Academy |
-| 3 | Executive Privilege · Ganymede Station · Optimized Shipping Lanes |
+| 1 | 1 Iron + 1 Fuel + 1 Oxygen + 1 Water |
+| 2 | 1 Iron + 1 Fuel + 1 Oxygen + 2 Water |
+| 3 | 1 Iron + 1 Fuel + 1 Oxygen + 3 Water |
+
+### Powers
+
+| Tier | Research | Power |
+|---|---|---|
+| 1 | X-Large Hadron Collider | Reduce your cost to build Research by 1 WATER. |
+| 1 | Silver Shield Initiative | Your Resource Cards and Espionage Cards can't be stolen. |
+| 1 | International Friendship Station | You may use your Tactical Nuke to protect yourself from another player's Tactical Nuke. |
+| 2 | Y.E.T.I. Institute | You can buy Espionage Cards with any 3 Resource Cards. |
+| 2 | Lunar Outpost | Reduce your cost to build a Colony by 1 FUEL. |
+| 2 | Superspy Academy | When buying Espionage Cards, choose from the top 2 cards. Put the other card at the bottom of the deck. |
+| 3 | Executive Privilege | You may activate Espionage Cards on the same turn you acquire them. |
+| 3 | Ganymede Station | Reduce the activation cost of Espionage Cards by 1 IRON. |
+| 3 | Optimized Shipping Lanes | You may trade 2:1 with The Bank instead of 3:1. |
 
 **Buying:** pay the cost, place one of your Ships on that Research's spot on the board, and take
 its Research Token. The token reminds you of your power.
 
-Powers mentioned in the source (the rest are only in the Field Guide):
+**Open questions (house rulings needed when we build them):**
 
-- **Executive Privilege:** "You may activate ESPIONAGE CARDS on the same turn you acquire them."
-- **Silver Shield Initiative:** protects your Resource Cards and Espionage Cards from being
-  stolen. This comes from the bot notes.
-- **International Friendship Station:** lets its owner use a stockpiled Nuke to defend
-  themselves. This comes from the bot notes.
+- X-Large Hadron Collider, Lunar Outpost and Ganymede Station reduce a cost. A cost can't go
+  below 0 (for example, a Tier 1 Research with the Collider costs no Water at all).
+- Lunar Outpost: does the 1 FUEL discount apply when the colony's FUEL cost is already 0?
+  (It can't go below 0, so it simply does nothing there.)
+- Y.E.T.I. Institute: "any 3" is an alternative to the normal price (1 Iron + 1 Water +
+  1 Oxygen), so you choose which way to pay.
+- Superspy Academy: does the card you keep count as acquired this turn (wait 1 round to use)?
+  Assumed yes, like a normal purchase. You must pick before doing anything else that turn, and
+  with only 1 card left in the deck you simply draw it.
+- Ganymede Station: does it also apply when Reverse Engineering copies a card? Only
+  Reverse Engineering's own cost is paid, so it reduces that cost.
 
 ---
 
@@ -298,6 +322,9 @@ How we play these where the card text leaves room (house rulings, change if wron
   the FUEL cost is skipped.
 - **Reverse Engineering:** you pay Reverse Engineering's cost, not the copied card's. The
   copied card stays in its owner's discard pile. Reverse Engineering itself can't be copied.
+- **Hack the Planet:** "currently owned" is a snapshot taken when you play it: if a research
+  changes hands later that turn, you keep using what you borrowed. It can't be played when no
+  other player owns a research you don't already have (it would do nothing).
 - **Double Agents:** the stolen card is new to you, so the 1-round wait starts again.
 - **"Misplaced" Shipments:** players with no resource cards are skipped. Only the thief and
   the victim learn which resource was taken.
@@ -360,6 +387,18 @@ The Bank holds all the cards.
   The only limits are your imagination and what the other player agrees to.
 - You can **start trades only on your own turn**. You can quietly discuss future trades at any
   time.
+
+How we play trading online (house rulings, change if wrong):
+
+- **Bank:** you can trade several groups at once, each 3 of one resource (2 with Optimized
+  Shipping Lanes) for 1 card: e.g. 6 Iron → 2 Water, or 3 Iron + 3 Fuel → 1 Water + 1 Oxygen.
+  You can't give and receive the same resource.
+- **Players (resources only for now):** you send one offer to any of the other human players
+  (not bots). Each of them accepts or rejects once; you then pick one who accepted to complete
+  it, or cancel. It closes by itself if everyone rejects or after 30 seconds.
+- While your offer is open you can't do anything else. A player can only accept if they hold
+  what you asked for; both hands are checked again when you complete the trade.
+- A one-sided offer (a gift) is allowed.
 
 ---
 
@@ -488,8 +527,6 @@ Bots use these effects instead of the human ones:
 The RulesPal page points to the Field Guide, board, or printed rulebook for these but doesn't
 include them. You'll need them to implement the game:
 
-- **Research costs and powers.** Only Executive Privilege is quoted in full. Silver Shield and
-  International Friendship Station are only hinted at in the bot notes.
 - **The suggested new-player planet layout** (a diagram in the printed rulebook).
 - **Ruler mapping:** the Ruler has two identical 1–5 scales. How a straight-line distance on the
   board converts to a Ruler number is still to be confirmed with someone who owns the game.
