@@ -264,7 +264,8 @@ function drawResearchCosts(options) {
 
 function drawPanels(container) {
   const bonuses = panel('bonuses', 'Bonuses', BONUSES.length,
-    ...BONUSES.map((b) => html('div', { class: 'panel-row' }, slot(`bonus:${b.id}`), html('span', { class: 'row-name' }, b.name))));
+    ...BONUSES.map((b) => html('div', { class: 'panel-row', title: `${b.name}: ${b.text}. Ties: the holder keeps it.` },
+      slot(`bonus:${b.id}`), html('span', { class: 'row-name' }, b.name))));
 
   const research = panel('research', 'Research', RESEARCH.flatMap((t) => t.items).length,
     ...RESEARCH.map(({ tier, items }) =>

@@ -8,7 +8,7 @@
 // cards are in it; other players come with counts (cardCount, espionageCount).
 // The only wired button is End turn (client.js listens for clicks on it).
 
-import { RESOURCES, COLONIES, ESPIONAGE_CARDS, ESPIONAGE_PRICE, COLONY_BASE_COST, researchInfo } from '/shared/board-data.js';
+import { RESOURCES, COLONIES, ESPIONAGE_CARDS, ESPIONAGE_PRICE, COLONY_BASE_COST, researchInfo, BONUSES } from '/shared/board-data.js';
 import { resourceIcon, shipIcon, showRoute, clearRoute } from './board.js';
 import { bankTradeProblem } from '/shared/trade.js';
 
@@ -135,8 +135,9 @@ const SPY_ICONS = {
 
 // One face-up espionage card. `card` is { type, roundGiven } from the state.
 // card.cost (your own cards) is what it costs YOU to activate, after research
-// discounts like Ganymede Station; the design gallery falls back to the
-// printed cost. A discounted badge is green; a free card says "Free".
+// discounts like Ganymede Station; without it (e.g. the Superspy choice) it
+// falls back to the printed cost. A discounted badge is green; a free card
+// says "Free".
 function espionageCard(card) {
   const info = ESPIONAGE_CARDS[card.type] ?? { name: card.type, cost: null, text: null, accent: '#ccc' };
   const icon = svg('svg', { viewBox: '-20 -20 40 40', class: 'spy-icon', color: info.accent }, ...(SPY_ICONS[card.type]?.() ?? []));
@@ -168,7 +169,7 @@ function espionageStack(cards, me) {
   const arrivedFrom = lastSpyCount !== null && cards.length > lastSpyCount ? lastSpyCount : cards.length;
   lastSpyCount = cards.length;
   if (!cards.length) return html('div', { class: 'card spy-empty', title: 'No espionage cards' }, 'None');
-  return html('div', { class: 'spy-stack' }, ...cards.map((card, index) => {
+  const faces = cards.map((card, index) => {
     const el = espionageCard(card);
     el.removeAttribute('title'); // the bubble shows the same details
     el.classList.toggle('ready', card.activation?.ok === true);
@@ -180,8 +181,69 @@ function espionageStack(cards, me) {
       openSpyPopover(el, card, index, me);
     });
     return el;
-  }));
+  });
+  if (cards.length <= SPY_FAN_MAX) {
+    spyTrayOpen = false;
+    return html('div', { class: 'spy-stack' }, ...faces);
+  }
+  return spyPile(cards, faces, arrivedFrom < cards.length);
 }
+
+// More than SPY_FAN_MAX cards don't fit in the bar: they collapse into a pile
+// (a card back with the count). Clicking it opens a tray above the bar with
+// every card, each clickable as usual; click the pile again, click outside,
+// or press Esc to collapse it. The pile glows green if any card is usable and
+// says "New" if you got one this round.
+const SPY_FAN_MAX = 4;
+let spyTrayOpen = false;
+
+function spyPile(cards, faces, justArrived) {
+  const pile = html('div', { class: `card back-espionage spy-pile${spyTrayOpen ? ' open' : ''}`, title: `${cards.length} espionage cards: click to ${spyTrayOpen ? 'collapse' : 'view'}` },
+    html('span', { class: 'spy-pile-label' }, spyTrayOpen ? '▾ Hide' : '▴ View'),
+    html('span', { class: 'count' }, String(cards.length)));
+  pile.classList.toggle('ready', cards.some((c) => c.activation?.ok === true));
+  pile.classList.toggle('arrived', justArrived);
+  if (cards.some((c) => c.roundGiven === currentGame?.round)) pile.append(html('span', { class: 'spy-new' }, 'New'));
+  pile.addEventListener('click', (event) => {
+    event.stopPropagation();
+    spyTrayOpen = !spyTrayOpen;
+    closeSpyPopover();
+    drawPlayerBar(currentGame);
+  });
+  if (spyTrayOpen) {
+    // Drawn after the bar is in the page, so it can sit right above the pile.
+    queueMicrotask(() => {
+      if (!pile.isConnected) return;
+      const tray = html('div', { id: 'spy-tray', class: 'spy-tray' },
+        html('div', { class: 'bar-label' }, `Your espionage cards (${cards.length})`),
+        html('div', { class: 'spy-tray-cards' }, ...faces));
+      tray.addEventListener('click', (event) => event.stopPropagation());
+      document.body.append(tray);
+      const p = pile.getBoundingClientRect();
+      const t = tray.getBoundingClientRect();
+      tray.style.left = `${Math.max(8, Math.min(p.left, innerWidth - t.width - 8))}px`;
+      tray.style.top = `${Math.max(8, p.top - t.height - 10)}px`;
+    });
+  }
+  return pile;
+}
+
+function closeSpyTray() {
+  if (!spyTrayOpen) return false;
+  spyTrayOpen = false;
+  closeSpyPopover();
+  if (currentGame) drawPlayerBar(currentGame);
+  return true;
+}
+
+// Click outside the tray (and outside any bubble) collapses it. Capture phase,
+// so this runs before the bubble's own "click outside" handler: the first
+// outside click closes an open bubble, the next one collapses the tray.
+document.addEventListener('click', (event) => {
+  if (!spyTrayOpen || openBubble) return;
+  if (event.target.closest('#spy-tray, .spy-pile')) return;
+  closeSpyTray();
+}, true);
 
 // ---------------------------------------------------------------------------
 // Card bubble: details of one of your espionage cards + an Activate button.
@@ -424,7 +486,7 @@ function showBubble(el, anchor) {
 // All prices come from the server: game.actions.buildColony (colonyOptions)
 // and game.actions.buyResearch (researchOptions), which have the same shape.
 
-const BUILD_ACTIONS = { colony: 'buildColony', research: 'buyResearch' };
+const BUILD_ACTIONS = { colony: 'buildColony', research: 'buyResearch', nuke: 'launchNuke' };
 const planetName = (id) => id[0].toUpperCase() + id.slice(1);
 const choicesFor = (mode) => currentGame?.actions?.[BUILD_ACTIONS[mode]] ?? { ok: false, reason: 'Unknown', slots: [] };
 const choiceFor = (slotId) => (buildMode ? choicesFor(buildMode).slots.find((o) => o.slot === slotId) : undefined);
@@ -455,6 +517,7 @@ function setBuildMode(mode) {
 // Put the build-mode classes on the board's slots (or take them off).
 function markSlots() {
   document.body.classList.toggle('build-mode', Boolean(buildMode));
+  document.body.classList.toggle('nuke-mode', buildMode === 'nuke'); // red targets instead of gold
   for (const el of document.querySelectorAll('.slot.can-build, .slot.cant-build')) {
     el.classList.remove('can-build', 'cant-build');
     el.removeAttribute('title');
@@ -464,7 +527,9 @@ function markSlots() {
     const el = document.querySelector(`[data-slot="${option.slot}"]`);
     if (!el) continue;
     el.classList.add(option.affordable ? 'can-build' : 'cant-build');
-    el.title = `${slotName(option.slot)} · ${formatResources(option.cost)}${option.affordable ? '' : ` · ${option.reason}`}`;
+    el.title = buildMode === 'nuke'
+      ? `Nuke ${currentGame.players[option.owner].name}'s ${slotName(option.slot)}`
+      : `${slotName(option.slot)} · ${formatResources(option.cost)}${option.affordable ? '' : ` · ${option.reason}`}`;
   }
 }
 
@@ -496,7 +561,55 @@ function openBuildPopover(anchor, option) {
   const wasOpen = openBubble?.anchor === anchor;
   closeSpyPopover();
   if (wasOpen) return;
-  showBubble(buildMode === 'research' ? researchBubble(option) : colonyBubble(option), anchor);
+  const bubble = { research: researchBubble, nuke: nukeTargetBubble }[buildMode] ?? colonyBubble;
+  showBubble(bubble(option), anchor);
+}
+
+// ---------------------------------------------------------------------------
+// Tactical nukes
+// ---------------------------------------------------------------------------
+// Click your nuke card: a bubble with Use. Use switches on nuke mode (build
+// mode 'nuke'): every colony and research you can hit glows red, the rest
+// dims. Click one for a bubble saying what happens, then Launch nuke.
+// The targets come from the server (game.actions.launchNuke, nukeOptions).
+
+function openNukePopover(anchor) {
+  const wasOpen = openBubble?.anchor === anchor;
+  closeSpyPopover();
+  if (wasOpen) return;
+  const me = currentGame.players[currentGame.you];
+  const { ok, reason } = choicesFor('nuke');
+  const use = html('button', { type: 'button', class: 'activate nuke-launch' }, 'Use');
+  use.disabled = !ok;
+  use.addEventListener('click', () => setBuildMode('nuke'));
+  showBubble(html('div', { class: 'spy-popover nuke-popover', role: 'dialog' },
+    html('div', { class: 'spy-popover-name' }, 'Tactical nuke'),
+    html('div', { class: 'research-tier' }, `You have ${me.nukes} · free to launch`),
+    html('p', {}, 'Destroy another player\'s colony or research. Their ship goes back to them and they lose 1 VP. Starting Earth bases are protected by treaty.'),
+    ok ? '' : html('div', { class: 'spy-popover-reason' }, reason),
+    use), anchor);
+}
+
+// The bubble on a target in nuke mode.
+function nukeTargetBubble(option) {
+  const owner = currentGame.players[option.owner];
+  const what = option.slot.startsWith('research:') ? 'research' : 'colony';
+  const launch = html('button', { type: 'button', class: 'activate nuke-launch' }, 'Launch nuke');
+  launch.addEventListener('click', () => {
+    sendMove({ type: 'launchNuke', slot: option.slot });
+    setBuildMode(null);
+  });
+  const cancel = html('button', { type: 'button', class: 'cancel' }, 'Cancel');
+  cancel.addEventListener('click', () => setBuildMode(null));
+  return html('div', { class: 'spy-popover nuke-popover', role: 'dialog' },
+    html('div', { class: 'spy-popover-name' }, `Nuke ${slotName(option.slot)}`),
+    html('div', { class: 'research-tier' }, playerName(currentGame, option.owner), `'s ${what}`),
+    html('p', {}, `${owner.name} loses it and 1 VP; their ship goes back to them`,
+      what === 'research' ? ', and they lose its power. ' : '. ',
+      'Anyone can take the slot again.'),
+    option.canBlock ? html('div', { class: 'spy-popover-reason' },
+      `${owner.name} has International Friendship Station and a nuke: they can block this. Your nuke is used either way.`) : '',
+    html('div', { class: 'popover-buttons' }, cancel, launch));
 }
 
 function colonyBubble(option) {
@@ -561,6 +674,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   if (tradeOpen && !currentGame?.trade) closeTradeWindow();
   else if (openBubble) closeSpyPopover();
+  else if (closeSpyTray()) { /* collapsed the card tray */ }
   else if (buildMode) setBuildMode(null);
 });
 
@@ -630,6 +744,19 @@ function logItem(game, entry) {
     case 'buyResearch': return html('li', {}, who(), ` bought ${researchInfo(entry.research)?.name ?? entry.research}`,
       ` (paid ${formatResources(entry.paid)})`);
     case 'buyEspionage': return html('li', {}, who(), ` bought an espionage card (paid ${formatResources(entry.paid)})`);
+    case 'nuke': return html('li', { class: 'log-nuke' }, '☢ ', who(), ' nuked ', playerName(game, entry.victim), `'s ${slotName(entry.slot)}`);
+    case 'nukeIncoming': return html('li', { class: 'log-nuke' }, '☢ ', who(), ' launched a nuke at ', playerName(game, entry.victim), `'s ${slotName(entry.slot)}`);
+    case 'bonus': {
+      const name = BONUSES.find((b) => b.id === entry.token)?.name ?? entry.token;
+      return html('li', { class: 'log-bonus' }, '✦ ', who(), ...(entry.from === null
+        ? [` earned ${name} (+1 VP)`]
+        : [` took ${name} from `, playerName(game, entry.from)]));
+    }
+    case 'bonusLost': {
+      const name = BONUSES.find((b) => b.id === entry.token)?.name ?? entry.token;
+      return html('li', {}, who(), ` lost ${name}; nobody qualifies, so it's back on the board`);
+    }
+    case 'nukeBlocked': return html('li', { class: 'log-blocked' }, '🛡 ', playerName(game, entry.victim), ` blocked `, who(), `'s nuke on ${slotName(entry.slot)} (International Friendship Station)`);
     case 'bankTrade': return html('li', {}, who(), ` traded ${formatResources(entry.give)} with the Bank for ${formatResources(entry.get)}`);
     case 'tradeOffer': return html('li', {}, who(), ' offered ', ...seatList(game, entry.offeredTo), ` ${tradeTerms(entry)}`);
     case 'tradeResponse': return html('li', {}, who(), entry.accept ? ' accepted ' : ' rejected ', playerName(game, entry.offerer), '\'s offer');
@@ -649,8 +776,14 @@ function logItem(game, entry) {
 // ---------------------------------------------------------------------------
 
 function drawPlayerBar(game) {
+  document.getElementById('spy-tray')?.remove(); // espionageStack redraws it if it's open
   const section = (label, ...children) =>
     html('div', { class: 'bar-section' }, html('div', { class: 'bar-label' }, label), ...children);
+  const actionsSection = (label, ...children) => {
+    const el = section(label, ...children);
+    el.classList.add('actions'); // style.css: the button grid fills this section's height
+    return el;
+  };
 
   const me = game.players[game.you];
   const myTurn = game.phase === 'play' && game.currentSeat === game.you;
@@ -665,7 +798,7 @@ function drawPlayerBar(game) {
     html('span', { class: 'price' }, ...RESOURCE_ORDER.filter((r) => ESPIONAGE_PRICE[r]).map((r) =>
       html('span', { class: me.resources[r] >= ESPIONAGE_PRICE[r] ? 'chip' : 'chip short' },
         String(ESPIONAGE_PRICE[r]), resourceIcon(r, 14)))));
-  if (canBuy.yeti) buySpy.append(html('span', { class: 'yeti-note' }, 'or any 3'));
+  if (canBuy.yeti) buySpy.querySelector('.price').append(html('span', { class: 'yeti-note' }, 'or any 3'));
   buySpy.disabled = !canBuy.ok;
   buySpy.title = canBuy.ok
     ? `Pay ${formatResources(ESPIONAGE_PRICE)}${canBuy.yeti ? ' (or any 3 cards with Y.E.T.I.)' : ''}; draw the top espionage card.`
@@ -695,10 +828,26 @@ function drawPlayerBar(game) {
     return button;
   };
 
+  // Your nukes: click for the Use bubble (only when you have one).
+  const nukeCard = (me) => {
+    const el = card('nuke', me.nukes, { title: 'Tactical nukes' });
+    if (!me.nukes) return el;
+    el.classList.add('clickable');
+    el.classList.toggle('ready', game.actions?.launchNuke?.ok === true);
+    el.classList.toggle('selected', buildMode === 'nuke');
+    el.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (buildMode === 'nuke') return setBuildMode(null); // click again to back out
+      openNukePopover(el);
+    });
+    return el;
+  };
+
   const endTurn = html('button', { type: 'button', id: 'end-turn', class: 'end-turn' }, 'End turn');
-  endTurn.disabled = !myTurn || Boolean(game.superspy) || Boolean(game.trade);
+  endTurn.disabled = !myTurn || Boolean(game.superspy) || Boolean(game.trade) || Boolean(game.nukeAttack);
   if (game.superspy) endTurn.title = 'Pick which espionage card to keep first';
   if (game.trade) endTurn.title = 'Finish or cancel your trade offer first';
+  if (game.nukeAttack) endTurn.title = 'Waiting for them to decide whether to block your nuke';
 
   document.getElementById('player-bar').replaceChildren(
     section('Your resources',
@@ -706,8 +855,8 @@ function drawPlayerBar(game) {
     section('Espionage & nukes',
       html('div', { class: 'cards' },
         espionageStack(me.espionage, me),
-        card('nuke', me.nukes, { title: 'Tactical nukes' }))),
-    section(myTurn ? 'Actions: your turn' : `Waiting for ${game.players[game.currentSeat].name}`,
+        nukeCard(me))),
+    actionsSection(myTurn ? 'Actions: your turn' : `Waiting for ${game.players[game.currentSeat].name}`,
       html('div', { class: 'action-buttons' },
         buildButton('colony', 'Buy colony', 'colony'), buildButton('research', 'Buy research', 'research'),
         buySpy, tradeButton(game))),
@@ -775,18 +924,6 @@ function drawTurnBanner(game) {
 // Public API
 // ---------------------------------------------------------------------------
 
-// DESIGN PREVIEW: all espionage card designs in a row at the bottom of the
-// game screen. Nothing to do with the game state, so it's drawn once.
-function drawSpyGallery() {
-  const gallery = document.getElementById('spy-gallery');
-  if (!gallery) return;
-  gallery.replaceChildren(
-    html('div', { class: 'hud-title' }, 'Espionage card designs (preview)'),
-    html('div', { class: 'spy-gallery-cards' },
-      ...Object.keys(ESPIONAGE_CARDS).map((type) => espionageCard({ type, roundGiven: null }))));
-}
-drawSpyGallery();
-
 // game: this player's view from the server.
 // options.sendMove(move): how the HUD's buttons send moves (client.js).
 export function renderHud(game, options = {}) {
@@ -801,6 +938,95 @@ export function renderHud(game, options = {}) {
   drawSidebar(game);
   drawSuperspyChoice(game);
   drawTradeWindow(game);
+  drawNukeAttack(game);
+  playNukeExplosions(game);
+}
+
+// Friendship Station: a nuke is heading for someone who can block it.
+//   The target: a box with Let it hit / Block, and the countdown.
+//   Everyone else (attacker included): a corner panel saying who's deciding.
+// The targeted slot pulses red on everyone's board until it's decided.
+function drawNukeAttack(game) {
+  document.getElementById('nuke-attack')?.remove();
+  for (const el of document.querySelectorAll('.slot.nuke-targeted')) el.classList.remove('nuke-targeted');
+  const attack = game.nukeAttack;
+  if (!attack) return;
+  document.querySelector(`[data-slot="${attack.slot}"]`)?.classList.add('nuke-targeted');
+  const attacker = game.players[attack.seat];
+  const defend = game.actions?.defendNuke;
+  if (defend) {
+    const letIt = html('button', { type: 'button', class: 'cancel' }, 'Let it hit');
+    letIt.addEventListener('click', () => sendMove({ type: 'defendNuke', block: false }));
+    const block = html('button', { type: 'button', class: 'activate nuke-block' }, 'Block (use 1 nuke)');
+    block.disabled = !defend.canBlock;
+    block.addEventListener('click', () => sendMove({ type: 'defendNuke', block: true }));
+    document.body.append(html('div', { id: 'nuke-attack', class: 'trade-overlay' },
+      html('div', { class: 'trade-dialog nuke-defense', role: 'dialog' },
+        html('div', { class: 'spy-popover-name' }, '☢ Incoming nuke!'),
+        html('p', {}, playerName(game, attack.seat), ` launched a nuke at your ${slotName(attack.slot)}.`),
+        html('p', {}, 'International Friendship Station lets you block it with one of your nukes. Both nukes go back to the Bank. ',
+          `You have ${game.players[game.you].nukes}.`),
+        html('div', { class: 'popover-buttons' }, letIt, tradeCountdown(game, 'span'), block))));
+    return;
+  }
+  document.body.append(html('div', { id: 'nuke-attack', class: 'trade-panel nuke-panel' },
+    html('div', { class: 'trade-panel-head' }, html('span', {}, '☢ Nuke in the air'), tradeCountdown(game, 'span')),
+    html('div', {}, playerName(game, attack.seat), ' → ', playerName(game, attack.victim), `'s ${slotName(attack.slot)}`),
+    html('div', { class: 'trade-panel-note' },
+      `${game.players[attack.victim].name} has International Friendship Station and can block it with a nuke.`,
+      attack.seat === game.you ? ' Your turn continues once they decide.' : ` (${attacker.name}'s turn continues once they decide.)`)));
+}
+
+// ---------------------------------------------------------------------------
+// Nuke explosion: plays on everyone's screen at the slot that was hit, when a
+// new 'nuke' line shows up in the log. The first render (joining, refreshing)
+// only remembers where the log is, so old nukes don't replay.
+// ---------------------------------------------------------------------------
+let seenLogLength = null;
+
+function playNukeExplosions(game) {
+  const fresh = seenLogLength === null ? [] : game.log.slice(seenLogLength);
+  seenLogLength = game.log.length;
+  for (const entry of fresh) {
+    if (entry.type === 'nuke') explodeAt(entry.slot);
+    if (entry.type === 'nukeBlocked') explodeAt(entry.slot, { variant: 'blocked' });
+    if (entry.type === 'bonus') explodeAt(`bonus:${entry.token}`, { variant: 'award' });
+  }
+}
+
+// variant 'award': a gold sparkle with a ✦ when someone earns a bonus token.
+// variant 'blocked': the two nukes meet above the slot: a blue-white burst with a
+// shield, and no shake (nothing was hit).
+function explodeAt(slotId, { variant = null } = {}) {
+  const blocked = variant !== null; // no shake: nothing was destroyed
+  const slot = document.querySelector(`[data-slot="${slotId}"]`);
+  if (!slot) return;
+  const box = slot.getBoundingClientRect();
+  const sparks = Array.from({ length: 12 }, (_, i) => {
+    const angle = (i / 12) * 2 * Math.PI + Math.random() * 0.4;
+    const dist = 45 + Math.random() * 35;
+    return html('span', {
+      class: 'boom-spark',
+      style: `--dx: ${Math.cos(angle) * dist}px; --dy: ${Math.sin(angle) * dist}px; animation-delay: ${Math.random() * 80}ms`,
+    });
+  });
+  const boom = html('div', { class: `nuke-boom${variant ? ` ${variant}` : ''}`, style: `left: ${box.left + box.width / 2}px; top: ${box.top + box.height / 2}px` },
+    html('span', { class: 'boom-ring' }),
+    html('span', { class: 'boom-ring late' }),
+    html('span', { class: 'boom-fireball' }),
+    html('span', { class: 'boom-flash' }),
+    ...sparks,
+    html('span', { class: 'boom-symbol' }, { blocked: '🛡', award: '✦' }[variant] ?? '☢'));
+  document.body.append(boom);
+  if (blocked) return setTimeout(() => boom.remove(), 1600);
+  const panels = document.getElementById('board-panels');
+  panels?.classList.remove('nuke-shake');
+  void panels?.offsetWidth; // restart the shake if two nukes land in a row
+  panels?.classList.add('nuke-shake');
+  setTimeout(() => {
+    boom.remove();
+    panels?.classList.remove('nuke-shake');
+  }, 1600);
 }
 
 // Superspy Academy: you've paid for an espionage card and see the top 2.
@@ -1049,17 +1275,17 @@ function offerView(game, offer) {
 }
 
 // The countdown on an open offer ("0:27"), from the server's "time left"
-// (game.tradeEndsIn), so a wrong computer clock doesn't matter. `tag` is the
+// (game.timerEndsIn), so a wrong computer clock doesn't matter. `tag` is the
 // element to use ('button' in the offerer's window, 'span' elsewhere).
 function tradeCountdown(game, tag) {
-  const deadline = Date.now() + (game.tradeEndsIn ?? 0);
+  const deadline = Date.now() + (game.timerEndsIn ?? 0);
   const clock = html(tag, { class: 'trade-clock', ...(tag === 'button' ? { type: 'button', disabled: '' } : {}) });
   const tick = () => {
     const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
     clock.textContent = `0:${String(left).padStart(2, '0')}`;
   };
   tick();
-  if (game.tradeEndsIn !== undefined) tradeClock = setInterval(tick, 250);
+  if (game.timerEndsIn !== undefined) tradeClock = setInterval(tick, 250);
   return clock;
 }
 

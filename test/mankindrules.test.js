@@ -17,7 +17,10 @@ import {
   totalCards,
   canActivate,
   canTrade,
+  nukeOptions,
+  WIN_VP,
   expireTrade,
+  expireNukeDefense,
   activationCost,
   canBuyEspionage,
   colonyOptions,
@@ -676,6 +679,7 @@ describe('espionage card effects', () => {
     test('builds on a planet another player has colonized, paying the base cost but no fuel', () => {
       const before = holding('stowawayDrones');
       before.slots['colony:jupiter:0'] = 1;
+      before.slots['bonus:farthestOut'] = 1; // Bob got there first
       assert.deepEqual(canActivate(before, 0, 0).slots, ['colony:jupiter:1', 'colony:jupiter:2', 'colony:jupiter:3']);
       const after = play(before, { slot: 'colony:jupiter:2' });
       assert.equal(after.slots['colony:jupiter:2'], 0);
@@ -1140,7 +1144,7 @@ describe('research', () => {
       const state = setup();
       state.slots['research:hadron'] = 0;
       const after = applyMove(state, 'p1', buy('executive'));
-      assert.deepEqual(after.log.at(-1).paid, { iron: 1, fuel: 1, oxygen: 1, water: 2 });
+      assert.deepEqual(after.log.find((e) => e.type === 'buyResearch').paid, { iron: 1, fuel: 1, oxygen: 1, water: 2 });
       assert.equal(after.players[0].resources.water, 8);
       assertResourcesConserved(after);
     });
@@ -1206,7 +1210,7 @@ describe('research', () => {
     assert.equal(researchOptions(setup(), 1).reason, 'Only on your turn');
     assert.match(researchOptions(setup(0), 0).reason, /^Can't afford any research yet/);
     const full = setup();
-    for (let i = 0; i < SHIPS_PER_PLAYER - 1; i++) full.slots[`colony:fake:${i}`] = 0;
+    for (let i = 0; i < SHIPS_PER_PLAYER - 1; i++) full.slots[`fake:${i}`] = 0;
     assert.equal(researchOptions(full, 0).reason, 'You have no ships left');
   });
 
@@ -1218,7 +1222,7 @@ describe('research', () => {
 
   test('buying your 10th ship wins', () => {
     const state = setup();
-    for (let i = 0; i < SHIPS_PER_PLAYER - 2; i++) state.slots[`colony:fake:${i}`] = 0;
+    for (let i = 0; i < SHIPS_PER_PLAYER - 2; i++) state.slots[`fake:${i}`] = 0;
     const after = applyMove(state, 'p1', buy('hadron'));
     assert.equal(after.winner, 0);
   });
@@ -1384,5 +1388,280 @@ describe('trading with players', () => {
     let state = applyMove(setup(), 'p1', offer([1], { fuel: 2 }, {}));
     state = applyMove(applyMove(state, 'p2', accept), 'p1', { type: 'confirmTrade', with: 1 });
     assert.equal(state.players[1].resources.fuel, 6);
+  });
+});
+
+describe('tactical nukes', () => {
+  // Round 1, seat 0 to move with 1 nuke (from the Bank). Seat 1 (Bob) owns
+  // Mars 0 and Lunar Outpost; seat 0 owns Venus 0.
+  function setup() {
+    const state = newGame();
+    state.bank.nukes -= 1;
+    state.players[0].nukes = 1;
+    state.slots['colony:mars:0'] = 1;
+    state.slots['research:lunar'] = 1;
+    state.slots['colony:venus:0'] = 0;
+    return state;
+  }
+  const nuke = (slot) => ({ type: 'launchNuke', slot });
+
+  test('targets: other players\' colonies and research, never Earth bases or your own', () => {
+    const { ok, slots } = nukeOptions(setup(), 0);
+    assert.equal(ok, true);
+    assert.deepEqual(slots.map((o) => [o.slot, o.owner]).sort(), [['colony:mars:0', 1], ['research:lunar', 1]]);
+  });
+
+  test('nuking a colony frees the slot, returns the ship and the nuke, costs VP', () => {
+    const before = setup();
+    const after = applyMove(before, 'p1', nuke('colony:mars:0'));
+    assert.equal(after.slots['colony:mars:0'], undefined);
+    assert.equal(vpOf(after, 1), vpOf(before, 1) - 1);
+    assert.equal(shipsLeft(after, 1), shipsLeft(before, 1) + 1);
+    assert.equal(after.players[0].nukes, 0);
+    assert.equal(after.bank.nukes, before.bank.nukes + 1);
+    assert.deepEqual(after.log.at(-1), { round: 1, type: 'nuke', seat: 0, victim: 1, slot: 'colony:mars:0' });
+    assert.equal(after.currentSeat, 0, 'nuking does not end your turn');
+    assert.ok(productionOf(after, 1).iron < productionOf(before, 1).iron || productionOf(after, 1).water < productionOf(before, 1).water
+      || productionOf(after, 1).oxygen < productionOf(before, 1).oxygen || productionOf(after, 1).fuel < productionOf(before, 1).fuel,
+    'Bob produces less');
+  });
+
+  test('nuking research switches its power off, and anyone can buy it again', () => {
+    const after = applyMove(setup(), 'p1', nuke('research:lunar'));
+    assert.equal(hasResearch(after, 1, 'lunar'), false);
+    after.players[0].resources = { iron: 9, oxygen: 9, water: 9, fuel: 9 };
+    assert.equal(applyMove(after, 'p1', { type: 'buyResearch', id: 'lunar' }).slots['research:lunar'], 0);
+  });
+
+  test('illegal launches', () => {
+    const state = setup();
+    const bobsEarth = Object.keys(state.slots).find((s) => s.startsWith('colony:earth:') && state.slots[s] === 1);
+    assert.throws(() => applyMove(state, 'p1', nuke(bobsEarth)), /protected by treaty/);
+    assert.throws(() => applyMove(state, 'p1', nuke('colony:venus:0')), /another player/);
+    assert.throws(() => applyMove(state, 'p1', nuke('colony:jupiter:0')), /another player/, 'empty slot');
+    assert.throws(() => applyMove(state, 'p1', nuke('bonus:farthestOut')), /another player/);
+    assert.throws(() => applyMove(state, 'p2', nuke('colony:venus:0')), /not your turn/);
+    const none = setup();
+    none.players[0].nukes = 0;
+    assert.equal(nukeOptions(none, 0).reason, 'You have no nukes');
+    assert.throws(() => applyMove(none, 'p1', nuke('colony:mars:0')), /no nukes/);
+  });
+
+  test('nothing to hit: a clear reason', () => {
+    const state = newGame();
+    state.players[0].nukes = 1;
+    state.bank.nukes -= 1;
+    assert.match(nukeOptions(state, 0).reason, /Earth bases are protected/);
+  });
+
+  test('your view lists the targets', () => {
+    assert.equal(getPlayerView(setup(), 'p1').actions.launchNuke.slots.length, 2);
+  });
+
+  describe('International Friendship Station', () => {
+    // Bob (seat 1) owns Friendship Station and has a nuke.
+    function defended() {
+      const state = setup();
+      state.slots['research:friendship'] = 1;
+      state.bank.nukes -= 1;
+      state.players[1].nukes = 1;
+      return state;
+    }
+    const block = (yes) => ({ type: 'defendNuke', block: yes });
+
+    test('a nuke at a defended player waits for their choice and locks your turn', () => {
+      const before = defended();
+      assert.equal(nukeOptions(before, 0).slots.find((o) => o.slot === 'colony:mars:0').canBlock, true);
+      const state = applyMove(before, 'p1', nuke('colony:mars:0'));
+      assert.deepEqual(state.nukeAttack, { id: 1, seat: 0, victim: 1, slot: 'colony:mars:0' });
+      assert.equal(state.slots['colony:mars:0'], 1, 'not hit yet');
+      assert.equal(state.players[0].nukes, 0, 'your nuke is spent either way');
+      assert.throws(() => applyMove(state, 'p1', { type: 'endTurn' }), /Waiting for Bob to decide/);
+      assert.deepEqual(getPlayerView(state, 'p2').actions.defendNuke, { canBlock: true });
+      assert.equal(getPlayerView(state, 'p1').actions.defendNuke, null);
+      assert.ok(state.log.some((e) => e.type === 'nukeIncoming'));
+    });
+
+    test('block: both nukes go back to the Bank and the colony survives', () => {
+      const before = defended();
+      const after = applyMove(applyMove(before, 'p1', nuke('colony:mars:0')), 'p2', block(true));
+      assert.equal(after.slots['colony:mars:0'], 1);
+      assert.deepEqual([after.players[0].nukes, after.players[1].nukes], [0, 0]);
+      assert.equal(after.bank.nukes, before.bank.nukes + 2);
+      assert.equal(after.nukeAttack, undefined);
+      assert.deepEqual(after.log.at(-1), { round: 1, type: 'nukeBlocked', seat: 0, victim: 1, slot: 'colony:mars:0' });
+      assert.equal(applyMove(after, 'p1', { type: 'endTurn' }).currentSeat, 1, 'unlocked');
+    });
+
+    test("let it hit: the defender keeps their nuke and loses the colony", () => {
+      const after = applyMove(applyMove(defended(), 'p1', nuke('colony:mars:0')), 'p2', block(false));
+      assert.equal(after.slots['colony:mars:0'], undefined);
+      assert.equal(after.players[1].nukes, 1);
+      assert.equal(after.log.at(-1).type, 'nuke');
+    });
+
+    test('no answer in time: it hits', () => {
+      const state = applyMove(defended(), 'p1', nuke('colony:mars:0'));
+      assert.equal(expireNukeDefense(state, 99), state);
+      const after = expireNukeDefense(state, state.nukeAttack.id);
+      assert.equal(after.slots['colony:mars:0'], undefined);
+      assert.equal(after.nukeAttack, undefined);
+      assert.equal(after.version, state.version + 1);
+    });
+
+    test('without a nuke, or without the research, it just hits', () => {
+      const noNuke = defended();
+      noNuke.players[1].nukes = 0;
+      assert.equal(applyMove(noNuke, 'p1', nuke('colony:mars:0')).slots['colony:mars:0'], undefined);
+      assert.equal(applyMove(setup(), 'p1', nuke('colony:mars:0')).nukeAttack, undefined);
+    });
+
+    test('only the target answers, once', () => {
+      const state = applyMove(defended(), 'p1', nuke('colony:mars:0'));
+      assert.throws(() => applyMove(state, 'p1', block(true)), /No nuke is heading for you/);
+      assert.throws(() => applyMove(state, 'p2', { type: 'defendNuke' }), /Block or let it hit/);
+      const done = applyMove(state, 'p2', block(false));
+      assert.throws(() => applyMove(done, 'p2', block(true)), /No nuke is heading for you/);
+    });
+
+    test('a bot with it always blocks', () => {
+      const state = setup();
+      state.slots['colony:jupiter:0'] = 2; // seat 2 is a bot
+      state.slots['research:friendship'] = 2;
+      state.bank.nukes -= 1;
+      state.players[2].nukes = 1;
+      const after = applyMove(state, 'p1', nuke('colony:jupiter:0'));
+      assert.equal(after.slots['colony:jupiter:0'], 2);
+      assert.equal(after.nukeAttack, undefined);
+      assert.ok(after.log.some((e) => e.type === 'nukeBlocked'));
+    });
+  });
+});
+
+describe('bonus tokens', () => {
+  // Round 1, seat 0 (Alice) to move, rich enough for anything. Seat 1 is Bob.
+  function setup() {
+    const state = newGame();
+    for (const seat of [0, 1]) state.players[seat].resources = { iron: 50, oxygen: 50, water: 50, fuel: 50 };
+    state.bank.resources = { iron: 0, oxygen: 0, water: 0, fuel: 0 }; // (conservation isn't the point here)
+    return state;
+  }
+  const research = (id) => ({ type: 'buyResearch', id });
+  const holder = (state, id) => state.slots[`bonus:${id}`];
+  const bonusLog = (state) => state.log.filter((e) => e.type === 'bonus' || e.type === 'bonusLost');
+
+  describe('Prestigious Universities (most research, 2+)', () => {
+    test('your 2nd research earns it: +1 VP and a ship on the token', () => {
+      let state = applyMove(setup(), 'p1', research('hadron'));
+      assert.equal(holder(state, 'universities'), undefined, '1 is not enough');
+      const vp = vpOf(state, 0);
+      state = applyMove(state, 'p1', research('lunar'));
+      assert.equal(holder(state, 'universities'), 0);
+      assert.equal(vpOf(state, 0), vp + 2, '+1 research, +1 token');
+      assert.deepEqual(bonusLog(state).at(-1), { round: 1, type: 'bonus', seat: 0, token: 'universities', from: null });
+    });
+
+    test('a tie keeps it with the holder; beating them takes it', () => {
+      const state = setup();
+      state.slots['research:hadron'] = 0;
+      state.slots['research:lunar'] = 0;
+      state.slots['bonus:universities'] = 0;
+      state.slots['research:yeti'] = 1;
+      state.currentSeat = 1;
+      let after = applyMove(state, 'p2', research('superspy'));
+      assert.equal(holder(after, 'universities'), 0, '2 vs 2: Alice keeps it');
+      after = applyMove(after, 'p2', research('executive'));
+      assert.equal(holder(after, 'universities'), 1, '3 vs 2: Bob takes it');
+      assert.equal(vpOf(after, 0), vpOf(state, 0) - 1, "Alice's ship comes back");
+      assert.deepEqual(bonusLog(after).at(-1), { round: 1, type: 'bonus', seat: 1, token: 'universities', from: 0 });
+    });
+
+    test('nuked below 2 with nobody else qualifying: back to the board', () => {
+      const state = setup();
+      state.slots['research:hadron'] = 1;
+      state.slots['research:lunar'] = 1;
+      state.slots['bonus:universities'] = 1;
+      state.players[0].nukes = 1;
+      const after = applyMove(state, 'p1', { type: 'launchNuke', slot: 'research:lunar' });
+      assert.equal(holder(after, 'universities'), undefined);
+      assert.deepEqual(bonusLog(after).at(-1), { round: 1, type: 'bonusLost', seat: 1, token: 'universities' });
+    });
+
+    test('nuked below someone else: it moves to them', () => {
+      const state = setup();
+      for (const id of ['hadron', 'lunar', 'yeti']) state.slots[`research:${id}`] = 1;
+      state.slots['bonus:universities'] = 1;
+      for (const id of ['superspy', 'executive', 'ganymede']) state.slots[`research:${id}`] = 0;
+      state.players[0].nukes = 1;
+      const after = applyMove(state, 'p1', { type: 'launchNuke', slot: 'research:yeti' });
+      assert.equal(holder(after, 'universities'), 0);
+    });
+  });
+
+  describe('Farthest Out (colony farthest from the sun, outer planets only)', () => {
+    test('inner planets never count; the first outer colony earns it', () => {
+      const state = setup();
+      state.slots['colony:mars:0'] = 0;
+      state.slots['colony:mars:1'] = 0;
+      let after = applyMove(state, 'p1', { type: 'endTurn' });
+      assert.equal(holder(after, 'farthestOut'), undefined);
+      after = setup();
+      after.slots['colony:jupiter:0'] = 1; // Bob, set up by hand
+      after = applyMove(after, 'p1', { type: 'endTurn' });
+      assert.equal(holder(after, 'farthestOut'), 1);
+    });
+
+    test('farther beats nearer; the same planet is a tie (holder keeps it)', () => {
+      const state = setup();
+      state.slots['colony:saturn:0'] = 1;
+      state.slots['bonus:farthestOut'] = 1;
+      state.slots['colony:saturn:1'] = 0;
+      assert.equal(holder(applyMove(state, 'p1', { type: 'endTurn' }), 'farthestOut'), 1, 'both on Saturn: Bob keeps it');
+      state.slots['colony:neptune:0'] = 0;
+      assert.equal(holder(applyMove(state, 'p1', { type: 'endTurn' }), 'farthestOut'), 0, 'Neptune beats Saturn');
+    });
+  });
+
+  describe('Central Intelligence (most espionage cards activated, 3+)', () => {
+    test('your 3rd activation earns it', () => {
+      const state = setup();
+      state.round = 2;
+      state.players[0].discard = [{ type: 'insiderTrading' }, { type: 'insiderTrading' }];
+      state.players[0].espionage = [{ type: 'secretNuclear', roundGiven: 1 }];
+      state.bank.nukes = 5;
+      const after = applyMove(state, 'p1', { type: 'activateEspionage', index: 0 });
+      assert.equal(holder(after, 'intelligence'), 0);
+    });
+
+    test('2 activations are not enough', () => {
+      const state = setup();
+      state.players[0].discard = [{ type: 'insiderTrading' }, { type: 'insiderTrading' }];
+      assert.equal(holder(applyMove(state, 'p1', { type: 'endTurn' }), 'intelligence'), undefined);
+    });
+  });
+
+  test('a token can be your winning 10th ship', () => {
+    const state = setup();
+    for (let i = 0; i < SHIPS_PER_PLAYER - 4; i++) state.slots[`fake:${i}`] = 0; // Earth + 6 = 7 ships
+    state.slots['research:hadron'] = 0; // 8
+    const after = applyMove(state, 'p1', research('lunar')); // 9, and the token is the 10th
+    assert.equal(holder(after, 'universities'), 0);
+    assert.equal(vpOf(after, 0), WIN_VP);
+    assert.equal(after.winner, 0);
+  });
+
+  test('a token moving to someone else can make THEM win', () => {
+    // Bob has 9 ships on the board and 2 research; Alice has 2 research and
+    // the token. Alice's 2nd research disappears (as if nuked), so on the next
+    // settle the token goes to Bob: his 10th ship.
+    const state = setup();
+    for (let i = 0; i < SHIPS_PER_PLAYER - 4; i++) state.slots[`fake:${i}`] = 1; // Earth + 6 = 7
+    for (const id of ['hadron', 'lunar']) state.slots[`research:${id}`] = 1; // 9
+    for (const id of ['yeti', 'superspy']) state.slots[`research:${id}`] = 0;
+    state.slots['bonus:universities'] = 0;
+    delete state.slots['research:superspy'];
+    const after = applyMove(state, 'p1', { type: 'endTurn' });
+    assert.equal(holder(after, 'universities'), 1);
+    assert.equal(after.winner, 1);
   });
 });

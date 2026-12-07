@@ -7,6 +7,9 @@ import { RESOURCES } from './board-data.js';
 export const BANK_TRADE_RATE = 3; // RULES.md §11: 3 of one resource -> 1 of your choice
 export const SHIPPING_TRADE_RATE = 2; // Optimized Shipping Lanes (RULES.md §7)
 export const TRADE_SECONDS = 30; // how long a player trade offer stays open
+// Not trading, but the same kind of server timer: how long a player with
+// International Friendship Station has to decide whether to block a nuke.
+export const NUKE_DEFENSE_SECONDS = 30;
 
 const IDS = Object.keys(RESOURCES);
 const total = (amounts) => IDS.reduce((sum, r) => sum + (amounts[r] ?? 0), 0);

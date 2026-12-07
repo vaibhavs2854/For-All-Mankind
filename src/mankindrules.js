@@ -50,7 +50,7 @@
 
 import {
   RESOURCES, ORBITS, COLONIES, PLAYER_COLORS, ESPIONAGE_CARDS, ESPIONAGE_PRICE, COLONY_BASE_COST,
-  pegPoint, RULER_UNIT, RULER_MAX, RESEARCH, researchInfo,
+  pegPoint, RULER_UNIT, RULER_MAX, RESEARCH, researchInfo, BONUSES,
 } from '../shared/board-data.js';
 import { bankTradeProblem, BANK_TRADE_RATE, SHIPPING_TRADE_RATE } from '../shared/trade.js';
 
@@ -261,9 +261,13 @@ export function applyMove(state, playerId, move) {
   if (seat === -1) throw new IllegalMoveError('You are not in this game');
   if (typeof move !== 'object' || move === null) throw new IllegalMoveError('Move must be an object');
   // The one move you make on someone else's turn: answering their trade offer.
-  if (move.type === 'respondTrade') {
+  // The moves you make on someone else's turn: answering their trade offer,
+  // and deciding whether to block their nuke (Friendship Station).
+  if (move.type === 'respondTrade' || move.type === 'defendNuke') {
     const next = structuredClone(state);
-    respondTrade(next, seat, move);
+    if (move.type === 'respondTrade') respondTrade(next, seat, move);
+    else defendNuke(next, seat, move);
+    settleBonuses(next);
     next.version += 1;
     return next;
   }
@@ -287,6 +291,9 @@ export function applyMove(state, playerId, move) {
     case 'keepEspionage':
       keepEspionage(next, seat, move);
       break;
+    case 'launchNuke':
+      launchNuke(next, seat, move);
+      break;
     case 'tradeBank':
       tradeBank(next, seat, move);
       break;
@@ -308,7 +315,100 @@ export function applyMove(state, playerId, move) {
     default:
       throw new IllegalMoveError(`Unknown move type: ${move.type}`);
   }
+  settleBonuses(next); // anything above may have moved a bonus token
   runBots(next);
+  next.version += 1;
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Tactical nukes (RULES.md §9)
+// ---------------------------------------------------------------------------
+// Free to launch, on your turn, as soon as you have one. Target: another
+// player's colony or research, never a starting Earth base (every Earth slot
+// is someone's starting base). The slot becomes free, the ship goes back to
+// its owner and the nuke goes back to the Bank. VP, ships left, production,
+// monopolies and research powers are all worked out from state.slots, so
+// they update by themselves.
+// International Friendship Station: if the target's owner has it and a nuke,
+// they choose (defendNuke) to block with their own nuke or let it hit; both
+// nukes go back to the Bank on a block. While they decide (state.nukeAttack)
+// the attacker's turn is locked; the server lets it hit after 30 seconds
+// (expireNukeDefense). Bots with it always block (RULES.md §14).
+// Not yet: bonus tokens.
+
+const isEarthBase = (slot) => slot.startsWith('colony:earth:');
+
+// Same shape as colonyOptions / researchOptions, so the HUD's build mode can
+// show the targets: { ok, reason?, slots: [{ slot, owner, cost, affordable }] }.
+export function nukeOptions(state, seat) {
+  const slots = Object.entries(state.slots)
+    .filter(([slot, owner]) => owner !== seat && !isEarthBase(slot) && (slot.startsWith('colony:') || slot.startsWith('research:')))
+    .map(([slot, owner]) => ({ slot, owner, cost: {}, affordable: true, canBlock: canBlockNuke(state, owner) }));
+  const reason = state.phase !== 'play' || state.currentSeat !== seat ? 'Only on your turn'
+    : state.players[seat].nukes === 0 ? 'You have no nukes'
+      : !slots.length ? 'No other player has a colony or research to nuke (Earth bases are protected)'
+        : null;
+  return reason ? { ok: false, reason, slots } : { ok: true, slots };
+}
+
+// move: { type: 'launchNuke', slot }, e.g. slot 'colony:mars:1' or 'research:lunar'.
+function launchNuke(state, seat, move) {
+  const options = nukeOptions(state, seat);
+  if (!options.ok) throw new IllegalMoveError(options.reason);
+  const target = options.slots.find((o) => o.slot === move.slot);
+  if (!target) {
+    throw new IllegalMoveError(typeof move.slot === 'string' && isEarthBase(move.slot)
+      ? 'Starting Earth bases are protected by treaty'
+      : 'Pick another player\'s colony or research');
+  }
+  state.players[seat].nukes -= 1;
+  state.bank.nukes += 1; // used either way: it hits, or it's blocked
+  const attack = { seat, victim: target.owner, slot: target.slot };
+  if (!target.canBlock) return nukeLands(state, attack);
+  if (state.players[target.owner].is_bot) return nukeBlocked(state, attack);
+  state.nukeCount = (state.nukeCount ?? 0) + 1;
+  state.nukeAttack = { id: state.nukeCount, ...attack };
+  addLog(state, { type: 'nukeIncoming', ...attack });
+}
+
+// Friendship Station + at least one nuke = can block.
+function canBlockNuke(state, seat) {
+  return hasResearch(state, seat, 'friendship') && state.players[seat].nukes > 0;
+}
+
+function nukeLands(state, { seat, victim, slot }) {
+  delete state.slots[slot]; // the ship goes back to its owner
+  addLog(state, { type: 'nuke', seat, victim, slot });
+}
+
+function nukeBlocked(state, { seat, victim, slot }) {
+  state.players[victim].nukes -= 1;
+  state.bank.nukes += 1;
+  addLog(state, { type: 'nukeBlocked', seat, victim, slot });
+}
+
+// move: { type: 'defendNuke', block: true | false }, by the player whose
+// colony or research is targeted (on the attacker's turn).
+function defendNuke(state, seat, move) {
+  const attack = state.nukeAttack;
+  if (!attack || attack.victim !== seat) throw new IllegalMoveError('No nuke is heading for you');
+  if (typeof move.block !== 'boolean') throw new IllegalMoveError('Block or let it hit');
+  if (move.block && !canBlockNuke(state, seat)) throw new IllegalMoveError('You need a nuke to block with');
+  delete state.nukeAttack;
+  if (move.block) nukeBlocked(state, attack);
+  else nukeLands(state, attack);
+}
+
+// Called by the server when the defender's time runs out: the nuke hits.
+// Returns the new state, or the same state if attack `id` is already over.
+export function expireNukeDefense(state, id) {
+  if (state.nukeAttack?.id !== id) return state;
+  const next = structuredClone(state);
+  const attack = next.nukeAttack;
+  delete next.nukeAttack;
+  nukeLands(next, attack);
+  settleBonuses(next);
   next.version += 1;
   return next;
 }
@@ -323,6 +423,10 @@ const TRADE_WAIT = 'Finish or cancel your trade offer first';
 function lockOf(state) {
   if (state.superspy) return { reason: SUPERSPY_WAIT, allows: ['keepEspionage'] };
   if (state.trade) return { reason: TRADE_WAIT, allows: ['confirmTrade', 'cancelTrade'] };
+  if (state.nukeAttack) {
+    const victim = state.players[state.nukeAttack.victim].name;
+    return { reason: `Waiting for ${victim} to decide whether to block your nuke`, allows: [] };
+  }
   return null;
 }
 
@@ -1001,6 +1105,74 @@ function shortfall(hand, cost) {
   return `Need ${missing.map((r) => `${cost[r] - hand[r]} more ${RESOURCES[r].label}`).join(' and ')}`;
 }
 
+// ---------------------------------------------------------------------------
+// Bonus tokens (RULES.md §10)
+// ---------------------------------------------------------------------------
+// Each token is a slot, 'bonus:<id>', in state.slots like any colony, so its
+// ship counts as 1 VP and 1 ship used without any extra code.
+// settleBonuses runs after every move (and after a nuke decision times out):
+//   - Each player gets a score for each token, or null if they don't qualify.
+//   - The holder keeps it while they qualify and nobody beats them (ties
+//     keep it).
+//   - Otherwise it goes to the best player who qualifies (if several tie: the
+//     current player first, then turn order), or back to the board if nobody
+//     qualifies (e.g. the holder was nuked below the threshold).
+// A token moving can make someone win, so it checks for a win afterwards.
+
+const BONUS_SCORES = {
+  // The planet farthest from the sun you have a colony on; only counts past
+  // the asteroid belt (outer planets). Score = its place in ORBITS.
+  farthestOut: (state, seat) => {
+    const places = ownedBy(state, seat)
+      .filter((slot) => slot.startsWith('colony:'))
+      .map((slot) => slot.split(':')[1])
+      .filter((planet) => isOuter(planet))
+      .map((planet) => ORBITS.findIndex((o) => o.id === planet));
+    return places.length ? Math.max(...places) : null;
+  },
+  // Most research, 2 or more.
+  universities: (state, seat) => {
+    const n = ownedBy(state, seat).filter((slot) => slot.startsWith('research:')).length;
+    return n >= 2 ? n : null;
+  },
+  // Most espionage cards activated, 3 or more. Every card you activate goes
+  // to your discard pile and stays there, so the pile is the count.
+  intelligence: (state, seat) => {
+    const n = state.players[seat].discard.length;
+    return n >= 3 ? n : null;
+  },
+};
+
+// Seat numbers starting from the current player, in turn order.
+function turnOrder(state) {
+  return Array.from({ length: SEATS }, (_, k) => (state.currentSeat + k) % SEATS);
+}
+
+function settleBonuses(state) {
+  for (const { id } of BONUSES) {
+    const slot = `bonus:${id}`;
+    const holder = state.slots[slot];
+    const score = (seat) => BONUS_SCORES[id](state, seat);
+    let best = null;
+    for (const seat of turnOrder(state)) {
+      const value = score(seat);
+      if (value !== null && (best === null || value > score(best))) best = seat;
+    }
+    const holderScore = holder === undefined ? null : score(holder);
+    if (holderScore !== null && holderScore >= score(best)) continue; // still theirs
+    if (best === null) {
+      if (holder !== undefined) {
+        delete state.slots[slot]; // nobody qualifies: back to the board
+        addLog(state, { type: 'bonusLost', seat: holder, token: id });
+      }
+      continue;
+    }
+    state.slots[slot] = best; // the old holder's ship (if any) goes back to them
+    addLog(state, { type: 'bonus', seat: best, token: id, from: holder ?? null });
+  }
+  for (const seat of turnOrder(state)) checkWin(state, seat);
+}
+
 // RULES.md §4: you win the moment your 10th ship is on the board.
 function checkWin(state, seat) {
   if (state.winner === null && vpOf(state, seat) >= WIN_VP) {
@@ -1035,8 +1207,8 @@ function runBots(state) {
 }
 
 // Pay productionOf(state, seat) from the bank into the player's resources.
-// If the bank runs short, the player gets what's left (house rule for now,
-// see STEPS.md group 0). Returns what was actually given, for the log.
+// If the bank runs short, the player gets what's left of that resource, or
+// nothing if it's empty (house rule, RULES.md §11). Returns what was actually given, for the log.
 function collectResources(state, seat) {
   return moveFromBank(state, seat, productionOf(state, seat));
 }
@@ -1180,9 +1352,12 @@ export function getPlayerView(state, playerId) {
         buildColony: colonyOptions(state, you),
         buyResearch: researchOptions(state, you),
         trade: canTrade(state, you),
+        launchNuke: nukeOptions(state, you),
       }),
       // Only for a player an open offer was sent to.
       respondTrade: tradeResponseOptions(state, you),
+      // Only for the player whose slot a nuke is heading for.
+      defendNuke: state.nukeAttack?.victim === you ? { canBlock: canBlockNuke(state, you) } : null,
     },
     log: rest.log.filter((entry) => entry.to === undefined || entry.to === you),
   };

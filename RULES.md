@@ -345,6 +345,11 @@ How we play these where the card text leaves room (house rulings, change if wron
   - The "Secret Nuclear Facilities" Espionage Card.
   - Trading with other players.
   - **You cannot buy them from The Bank.**
+- **International Friendship Station** (house rulings): if the target's owner has it and a Nuke,
+  they choose whether to block with one of their own Nukes. **Both Nukes go back to The Bank** and
+  the target survives. If they let it hit, they keep their Nuke. The attacker's Nuke is used
+  either way. Online, the defender has 30 seconds to decide; no answer means it hits. A bot with
+  it always blocks (§14).
 - **Protected by treaty:** your **starting Earth base can't be nuked or traded**. Every other
   Colony and every Research can be nuked.
 
@@ -366,6 +371,21 @@ There are 3 Bonus Tokens, each worth **+1 VP**.
   the token. They then place their own Ship.
 - Bonus Tokens **can't be nuked or traded**. You have to earn them.
 
+How we play these (house rulings, change if wrong):
+
+- Counts are checked after every action, including the other players' (a nuke or trade can
+  move a token).
+- **Farthest Out** only counts Colonies on the Outer Planets (Jupiter and beyond). Two players
+  on the same planet are a tie.
+- **Central Intelligence** counts the cards in your discard pile: every Espionage Card you've
+  activated ends up there and stays.
+- **Losing the condition:** if the holder no longer qualifies (e.g. nuked down to 1 Research),
+  the token goes to whoever is now best; if nobody qualifies, it goes back to the board.
+- **Ties between non-holders** (rare, e.g. after the holder drops out): the current player
+  first, then turn order.
+- A token can be your winning 10th Ship, and a token moving to another player can make
+  **them** win.
+
 ---
 
 ## 11. The Bank
@@ -377,6 +397,8 @@ The Bank holds all the cards.
 - Nuked Colonies, nuked Research, and used Nukes go back to The Bank. Other players can then
   buy those Colonies and Research.
 - **Trading with The Bank:** **3:1**. Trade 3 of one Resource for 1 Resource of your choice.
+- **When The Bank runs out** of a Resource (house ruling): anyone collecting it gets what's left,
+  or nothing. It fills up again as players pay for things.
 
 ---
 

@@ -111,10 +111,11 @@ export function researchInfo(id) {
   return undefined;
 }
 
+// `text`: the condition, for tooltips (RULES.md §10).
 export const BONUSES = [
-  { id: 'farthestOut', name: 'Farthest Out' },
-  { id: 'universities', name: 'Prestigious Universities' },
-  { id: 'intelligence', name: 'Central Intelligence' },
+  { id: 'farthestOut', name: 'Farthest Out', text: 'Colony on the planet farthest from the sun (outer planets only). +1 VP' },
+  { id: 'universities', name: 'Prestigious Universities', text: 'Most research (2 or more). +1 VP' },
+  { id: 'intelligence', name: 'Central Intelligence', text: 'Most espionage cards activated (3 or more). +1 VP' },
 ];
 
 // Ship colors seen in the photo. Real assignment comes later.
