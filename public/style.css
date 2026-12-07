@@ -514,3 +514,15 @@ span.trade-clock { display: inline-block; padding: 0.1rem 0.45rem; border-radius
 .spy-tray .card { --card-h: 8.5rem; cursor: pointer; transition: transform 0.12s; }
 .spy-tray .card:hover, .spy-tray .card.selected { transform: translateY(-6px); }
 .spy-tray .card.ready { box-shadow: inset 0 0 0 2px #2d1450, 0 0 0 2px #2f9e44, 0 0 10px 2px rgb(47 158 68 / 0.7); }
+
+/* Monopoly: the planet's row tinted in the owner's colour, with a tag (board.js markMonopolies). */
+.panel-row .monopoly-tag { display: none; }
+.panel-row.monopoly { background: color-mix(in srgb, var(--owner) 22%, transparent); box-shadow: inset 3px 0 0 var(--owner); }
+.panel-row.monopoly .monopoly-tag {
+  display: inline-block; margin-left: auto; padding: 1px 6px; border-radius: 999px; white-space: nowrap;
+  background: var(--owner); color: #fff; font: 800 0.6rem/1.4 system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.04em;
+  text-shadow: 0 1px 1px rgb(0 0 0 / 0.5);
+}
+
+/* End-of-turn resource cards flying from the Bank (hud.js flyCard). */
+.flying-card { position: fixed; z-index: 35; margin: 0; pointer-events: none; box-shadow: 0 6px 14px rgb(0 0 0 / 0.45); }

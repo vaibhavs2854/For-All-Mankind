@@ -267,7 +267,7 @@ export function applyMove(state, playerId, move) {
     const next = structuredClone(state);
     if (move.type === 'respondTrade') respondTrade(next, seat, move);
     else defendNuke(next, seat, move);
-    settleBonuses(next);
+    afterMove(state, next);
     next.version += 1;
     return next;
   }
@@ -315,7 +315,7 @@ export function applyMove(state, playerId, move) {
     default:
       throw new IllegalMoveError(`Unknown move type: ${move.type}`);
   }
-  settleBonuses(next); // anything above may have moved a bonus token
+  afterMove(state, next); // monopolies and bonus tokens may have changed
   runBots(next);
   next.version += 1;
   return next;
@@ -408,7 +408,7 @@ export function expireNukeDefense(state, id) {
   const attack = next.nukeAttack;
   delete next.nukeAttack;
   nukeLands(next, attack);
-  settleBonuses(next);
+  afterMove(state, next);
   next.version += 1;
   return next;
 }
@@ -1148,6 +1148,19 @@ function turnOrder(state) {
   return Array.from({ length: SEATS }, (_, k) => (state.currentSeat + k) % SEATS);
 }
 
+// Runs after every move: log monopolies gained / lost (production itself
+// is worked out from the slots, see productionOf), then settle bonus tokens.
+function afterMove(before, after) {
+  const was = monopolies(before);
+  const now = monopolies(after);
+  for (const planet of Object.keys(COLONIES)) {
+    if (was[planet] === now[planet]) continue;
+    if (was[planet] !== undefined) addLog(after, { type: 'monopolyLost', seat: was[planet], planet });
+    if (now[planet] !== undefined) addLog(after, { type: 'monopoly', seat: now[planet], planet });
+  }
+  settleBonuses(after);
+}
+
 function settleBonuses(state) {
   for (const { id } of BONUSES) {
     const slot = `bonus:${id}`;
@@ -1268,6 +1281,18 @@ export function hasMonopoly(state, seat, planetId) {
   return COLONIES[planetId].every((_, i) => state.slots[`colony:${planetId}:${i}`] === seat);
 }
 
+// Every planet someone has a monopoly on: { mars: 1, ... }. Earth never
+// counts (each Earth slot is a different player's starting base).
+export function monopolies(state) {
+  const result = {};
+  for (const planet of Object.keys(COLONIES)) {
+    if (planet === 'earth') continue;
+    const owner = state.slots[`colony:${planet}:0`];
+    if (owner !== undefined && hasMonopoly(state, owner, planet)) result[planet] = owner;
+  }
+  return result;
+}
+
 // What `seat` collects at the end of its turn: Earth base + every colony,
 // doubled on planets where it has a monopoly.
 export function productionOf(state, seat) {
@@ -1340,6 +1365,8 @@ export function getPlayerView(state, playerId) {
       })) : null,
     })),
     bank: { resources: bank.resources, nukes: bank.nukes, espionageCount: bank.espionage.length },
+    // Planets someone owns every colony on (their colonies there pay double).
+    monopolies: monopolies(state),
     // Superspy Academy: everyone sees that a choice is pending; only the
     // chooser sees the 2 cards.
     superspy: state.superspy

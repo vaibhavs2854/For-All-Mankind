@@ -69,8 +69,8 @@ playable end to end before adding the actions, cards and bots one at a time.
 - [ ] Derived helpers (pure functions, no stored copies)
   - [ ] `vpOf(state, player)`: ships on the board
   - [ ] `coloniesOf`, `researchOf`, `planetsWithShips`
-  - [ ] `hasMonopoly(state, player, planet)`
-  - [ ] `productionOf(state, player)`: Earth + colonies, doubled for monopolies
+  - [x] `hasMonopoly(state, player, planet)`
+  - [x] `productionOf(state, player)`: Earth + colonies, doubled for monopolies
 - [ ] `getPlayerView(state, playerId)`: hide other hands (counts only), hide the deck order,
       hide which espionage cards others hold
 
@@ -103,8 +103,8 @@ playable end to end before adding the actions, cards and bots one at a time.
 - [ ] Action phase: any number of actions in any order (group 6)
 - [ ] `endTurn` move
   - [ ] Resource gathering: pay out Earth + colony production from the bank (§13.2)
-    - [ ] Include colonies and monopolies gained this turn
-    - [ ] Monopoly doubles that planet's colonies (§6.5)
+    - [x] Include colonies and monopolies gained this turn
+    - [x] Monopoly doubles that planet's colonies (§6.5)
   - [ ] Advance to the next seat counter-clockwise
 - [ ] End of round, after seat 4
   - [ ] Rotate every planet 1 peg forward, counter-clockwise (§13.3)
@@ -159,7 +159,7 @@ playable end to end before adding the actions, cards and bots one at a time.
   - [x] Players it was sent to accept / reject; the offerer picks one who accepted, or cancels; expires after 30 s (server timer, survives restarts)
   - [x] Both sides must still own what they offered when it's accepted
   - [ ] Transfer items; colony/research ships swap colours on the board
-  - [ ] Re-check monopolies, bonus tokens and win after the trade
+  - [ ] Re-check monopolies, bonus tokens and win after the trade (automatic after every move; check once trading colonies exists)
   - [x] Trading with bots: not allowed
 
 ---
@@ -266,7 +266,7 @@ playable end to end before adding the actions, cards and bots one at a time.
 - [ ] Disable or hide buttons when it's not your turn or you can't afford something
       (convenience only; the server still decides)
 - [ ] Show whose turn it is, the round number, and a "your turn" alert
-- [ ] Highlight monopolies and bonus-token holders
+- [x] Highlight monopolies (tinted row + tag) and bonus-token holders (their ship on the token)
 - [ ] Game over screen (winner, final scores, play again)
 - [ ] Error messages from rejected moves shown nicely
 - [ ] Remove the Race to 21 test game at the bottom
@@ -276,7 +276,7 @@ playable end to end before adding the actions, cards and bots one at a time.
 ## 13. Testing
 - [ ] Unit tests for every rule above (pure functions, no server)
   - [ ] Setup: Earth choice order, starting hands
-  - [ ] Production, including monopolies
+  - [x] Production, including monopolies
   - [ ] Fuel cost examples
   - [ ] Each action: legal case + each illegal case
   - [x] Espionage timing (1-round wait, Executive Privilege)

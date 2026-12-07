@@ -282,7 +282,9 @@ function drawPanels(container) {
       }
       return s;
     });
-    return html('div', { class: 'panel-row' }, html('span', { class: 'row-name planet-name' }, orbit.name), html('span', { class: 'slots' }, ...slots));
+    return html('div', { class: 'panel-row', 'data-planet': orbit.id },
+      html('span', { class: 'row-name planet-name' }, orbit.name), html('span', { class: 'slots' }, ...slots),
+      html('span', { class: 'monopoly-tag' }, 'Monopoly ×2'));
   };
   const colonies = panel('colonies', 'Colonies', ORBITS.length,
     subgroup('Inner colonies', ORBITS.filter((o) => o.group === 'inner').map(colonyRow)),
@@ -318,11 +320,29 @@ export function initBoard() {
 
 // game: the view from the server (planets = orbit id -> peg, slots, players,
 // actions = what you can buy and for how much).
-export function renderBoardState({ planets = {}, slots = {}, players = [], actions = {}, hacked = null }) {
+export function renderBoardState({ planets = {}, slots = {}, players = [], actions = {}, hacked = null, monopolies = {} }) {
   drawPlanets(planets);
   drawShips(slots, players);
   drawResearchCosts(actions.buyResearch);
   markBorrowed(hacked, players);
+  markMonopolies(monopolies, players);
+}
+
+// A planet whose colonies all belong to one player: the row is tinted in
+// their colour with a "Monopoly ×2" tag (the online version of flipping the
+// colony tokens, RULES.md §6.5). monopolies = { mars: seat, ... }.
+function markMonopolies(monopolies, players) {
+  for (const row of document.querySelectorAll('.panel-row[data-planet]')) {
+    const seat = monopolies[row.dataset.planet];
+    row.classList.toggle('monopoly', seat !== undefined);
+    if (seat === undefined) {
+      row.removeAttribute('title');
+      continue;
+    }
+    const who = players[seat];
+    row.style.setProperty('--owner', who?.color ?? PLAYER_COLORS[seat]);
+    row.title = `${who?.name ?? 'A player'} has a monopoly: these colonies pay 2 each`;
+  }
 }
 
 // Hack the Planet: the research rows someone is borrowing this turn get a

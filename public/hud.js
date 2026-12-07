@@ -60,7 +60,7 @@ function card(kind, count, { mini = false, title } = {}) {
     if (kind === 'nuke') face = nukeIcon();
   }
   const style = RESOURCES[kind] ? `--res: ${RESOURCES[kind].color}` : '';
-  return html('div', { class: classes.join(' '), style, title: `${title ?? kind}: ${count}` },
+  return html('div', { class: classes.join(' '), style, title: `${title ?? kind}: ${count}`, 'data-kind': kind },
     face, html('span', { class: 'count' }, String(count)));
 }
 
@@ -746,6 +746,8 @@ function logItem(game, entry) {
     case 'buyEspionage': return html('li', {}, who(), ` bought an espionage card (paid ${formatResources(entry.paid)})`);
     case 'nuke': return html('li', { class: 'log-nuke' }, '☢ ', who(), ' nuked ', playerName(game, entry.victim), `'s ${slotName(entry.slot)}`);
     case 'nukeIncoming': return html('li', { class: 'log-nuke' }, '☢ ', who(), ' launched a nuke at ', playerName(game, entry.victim), `'s ${slotName(entry.slot)}`);
+    case 'monopoly': return html('li', { class: 'log-bonus' }, '⭑ ', who(), ` has a monopoly on ${planetName(entry.planet)}: those colonies pay 2 each`);
+    case 'monopolyLost': return html('li', {}, who(), ` lost the monopoly on ${planetName(entry.planet)}`);
     case 'bonus': {
       const name = BONUSES.find((b) => b.id === entry.token)?.name ?? entry.token;
       return html('li', { class: 'log-bonus' }, '✦ ', who(), ...(entry.from === null
@@ -871,7 +873,7 @@ function drawPlayerBar(game) {
 function drawSidebar(game) {
   const players = box(`Players · Round ${game.round}`,
     ...game.players.map((p, seat) => {
-      const row = html('div', { class: 'player-row' },
+      const row = html('div', { class: 'player-row', 'data-seat': seat },
         html('span', { class: 'player-ship' }, shipIcon(p.color)),
         html('div', { class: 'player-info' },
           html('div', {}, playerName(game, seat), seat === game.you ? ' (you)' : '', p.is_bot ? ' 🤖' : ''),
@@ -939,7 +941,7 @@ export function renderHud(game, options = {}) {
   drawSuperspyChoice(game);
   drawTradeWindow(game);
   drawNukeAttack(game);
-  playNukeExplosions(game);
+  playLogAnimations(game);
 }
 
 // Friendship Station: a nuke is heading for someone who can block it.
@@ -978,20 +980,72 @@ function drawNukeAttack(game) {
 }
 
 // ---------------------------------------------------------------------------
-// Nuke explosion: plays on everyone's screen at the slot that was hit, when a
-// new 'nuke' line shows up in the log. The first render (joining, refreshing)
-// only remembers where the log is, so old nukes don't replay.
+// Animations driven by new log lines, on everyone's screen: resource cards
+// dealt at the end of a turn, nuke explosions / blocks, bonus token sparkles.
+// The first render (joining, refreshing) only remembers where the log is, so
+// nothing old replays.
 // ---------------------------------------------------------------------------
 let seenLogLength = null;
 
-function playNukeExplosions(game) {
+function playLogAnimations(game) {
   const fresh = seenLogLength === null ? [] : game.log.slice(seenLogLength);
   seenLogLength = game.log.length;
+  let wait = 0; // each player's collection flies after the previous one
   for (const entry of fresh) {
+    if (entry.type === 'collect' && Object.values(entry.gained ?? {}).some((n) => n > 0)) {
+      dealResources(game, entry.seat, entry.gained, wait);
+      wait += 550;
+    }
     if (entry.type === 'nuke') explodeAt(entry.slot);
     if (entry.type === 'nukeBlocked') explodeAt(entry.slot, { variant: 'blocked' });
     if (entry.type === 'bonus') explodeAt(`bonus:${entry.token}`, { variant: 'award' });
   }
+}
+
+// End of turn: the collected resource cards fly from the Bank to the player:
+// to your own hand (each card lands on its resource), or to another player's
+// row in the Players list. `delay` (ms) lets several players go in turn.
+// Skipped for anyone whose computer asks for reduced motion.
+function dealResources(game, seat, gained, delay) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const mine = seat === game.you;
+  let k = 0;
+  for (const r of RESOURCE_ORDER) {
+    const from = document.querySelector(`#sidebar .bank-cards [data-kind="${r}"]`);
+    const to = mine
+      ? document.querySelector(`#player-bar [data-kind="${r}"]`)
+      : document.querySelector(`#sidebar .player-row[data-seat="${seat}"] [data-kind="resource-back"]`);
+    if (!from || !to) continue;
+    for (let i = 0; i < Math.min(gained[r] ?? 0, 6); i++) flyCard(r, from, to, delay + k++ * 110);
+  }
+}
+
+function flyCard(resource, fromEl, toEl, delay) {
+  const from = fromEl.getBoundingClientRect();
+  const to = toEl.getBoundingClientRect();
+  const face = resourceIcon(resource);
+  face.classList.add('card-icon');
+  const el = html('div', {
+    class: 'card mini res flying-card',
+    style: `--res: ${RESOURCES[resource].color}; left: ${from.left}px; top: ${from.top}px; width: ${from.width}px; height: ${from.height}px`,
+  }, face);
+  document.body.append(el);
+  const dx = to.left + to.width / 2 - (from.left + from.width / 2);
+  const dy = to.top + to.height / 2 - (from.top + from.height / 2);
+  const scale = Math.min(2, to.height / from.height); // grows to the size of the card it lands on
+  const lift = -Math.max(40, Math.abs(dx) * 0.15); // a little arc
+  const flight = el.animate([
+    { transform: 'translate(0, 0) scale(1) rotate(0deg)', opacity: 0 },
+    { transform: 'translate(0, 0) scale(1.1) rotate(-4deg)', opacity: 1, offset: 0.1 },
+    { transform: `translate(${dx / 2}px, ${dy / 2 + lift}px) scale(${(1 + scale) / 2}) rotate(6deg)`, opacity: 1, offset: 0.55 },
+    { transform: `translate(${dx}px, ${dy}px) scale(${scale}) rotate(0deg)`, opacity: 0.2 },
+  ], { duration: 700, delay, easing: 'cubic-bezier(0.3, 0.6, 0.4, 1)', fill: 'both' });
+  flight.onfinish = () => {
+    el.remove();
+    // The card it landed on gives a little bump (it may have been redrawn: look it up again).
+    const target = toEl.isConnected ? toEl : null;
+    target?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 220 });
+  };
 }
 
 // variant 'award': a gold sparkle with a ✦ when someone earns a bonus token.

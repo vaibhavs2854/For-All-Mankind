@@ -12,6 +12,7 @@ import {
   getPlayerView,
   productionOf,
   hasMonopoly,
+  monopolies,
   vpOf,
   shipsLeft,
   totalCards,
@@ -1663,5 +1664,57 @@ describe('bonus tokens', () => {
     const after = applyMove(state, 'p1', { type: 'endTurn' });
     assert.equal(holder(after, 'universities'), 1);
     assert.equal(after.winner, 1);
+  });
+});
+
+describe('monopolies', () => {
+  // Round 1, seat 0 (Alice) to move, rich. Mars has 2 colony slots.
+  function setup() {
+    const state = newGame();
+    for (const seat of [0, 1]) state.players[seat].resources = { iron: 50, oxygen: 50, water: 50, fuel: 50 };
+    return state;
+  }
+  const build = (slot) => ({ type: 'buildColony', slot });
+
+  test('owning every colony on a planet is a monopoly; Earth never is', () => {
+    const state = setup();
+    state.slots['colony:mars:0'] = 0;
+    assert.deepEqual(monopolies(state), {});
+    state.slots['colony:mars:1'] = 0;
+    assert.deepEqual(monopolies(state), { mars: 0 });
+  });
+
+  test('gaining one is logged, and the next collection pays double', () => {
+    const state = setup();
+    state.slots['colony:mars:0'] = 0;
+    const after = applyMove(state, 'p1', build('colony:mars:1'));
+    assert.deepEqual(after.log.find((e) => e.type === 'monopoly'), { round: 1, type: 'monopoly', seat: 0, planet: 'mars' });
+    const single = productionOf(state, 0); // Earth + 1 Mars colony (no monopoly)
+    const collected = applyMove(after, 'p1', { type: 'endTurn' }).log.find((e) => e.type === 'collect' && e.seat === 0).gained;
+    const [first, second] = COLONIES.mars;
+    // The first Mars colony now pays 2 instead of 1; the new one pays 2.
+    const expected = { ...single };
+    expected[first] += 1;
+    expected[second] += 2;
+    assert.deepEqual(collected, expected);
+  });
+
+  test('losing one (nuked) is logged and production drops back', () => {
+    const state = setup();
+    state.slots['colony:mars:0'] = 1;
+    state.slots['colony:mars:1'] = 1;
+    state.players[0].nukes = 1;
+    state.bank.nukes -= 1;
+    const doubled = productionOf(state, 1);
+    const after = applyMove(state, 'p1', { type: 'launchNuke', slot: 'colony:mars:1' });
+    assert.deepEqual(after.log.find((e) => e.type === 'monopolyLost'), { round: 1, type: 'monopolyLost', seat: 1, planet: 'mars' });
+    assert.ok(Object.values(productionOf(after, 1)).reduce((a, b) => a + b) < Object.values(doubled).reduce((a, b) => a + b));
+  });
+
+  test('your view lists them', () => {
+    const state = setup();
+    state.slots['colony:mars:0'] = 1;
+    state.slots['colony:mars:1'] = 1;
+    assert.deepEqual(getPlayerView(state, 'p1').monopolies, { mars: 1 });
   });
 });
