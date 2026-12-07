@@ -1,5 +1,5 @@
 // Server: rooms, connections, tokens, broadcasting, saving.
-// All game logic lives in rules.js. This file never decides what a legal move
+// All game logic lives in mankindrules.js. This file never decides what a legal move
 // is; it just asks applyMove and passes the result along.
 
 import http from 'node:http';
@@ -16,10 +16,13 @@ import {
   IllegalMoveError,
   MIN_PLAYERS,
   MAX_PLAYERS,
-} from './rules.js';
+} from './mankindrules.js';
 
 // Render (and most hosts) tell you which port to use via the PORT env var.
 const PORT = Number(process.env.PORT) || 3000;
+// Dev mode (npm run dev / dev:cards) turns on testing tools like Restart.
+// Never set for real games: anyone in a room could wipe the game.
+const DEV = process.env.FAM_DEV === '1';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const SHARED_DIR = path.join(ROOT, 'shared');
@@ -123,6 +126,9 @@ function loadRooms() {
       const data = JSON.parse(fs.readFileSync(path.join(DATA_DIR, file), 'utf8'));
       // After a restart nobody is connected yet: everyone starts "away".
       data.players = data.players.map((p) => ({ ...p, connections: 0 }));
+      // Rooms saved by the old Race to 21 rules have a game in a different
+      // shape. Keep the room and its players, drop the old game.
+      if (data.game && !data.game.slots) data.game = null;
       rooms.set(data.code, data);
     } catch (err) {
       console.error(`Skipping unreadable room file ${file}: ${err.message}`);
@@ -147,6 +153,7 @@ function broadcast(room) {
       hostId: room.hostId,
       players,
       you: p.id,
+      dev: DEV, // the client shows dev-only tools (Restart) when true
       game: room.game ? getPlayerView(room.game, p.id) : null,
     });
   }
@@ -173,6 +180,21 @@ function unseat(socket) {
     player.connections -= 1; // reaching 0 = "away". We never remove the player.
     broadcast(room);
   }
+}
+
+// A new game for everyone in the room: humans take the first seats and
+// createInitialState fills the rest with bots.
+function dealNewGame(room) {
+  const humans = room.players.map((p) => ({ id: p.id, name: p.name }));
+  // FAM_TEST_CARDS=1 (npm run dev:cards) deals every human one of each
+  // espionage card, for testing. Dev mode (FAM_DEV=1) gives every human 100
+  // of each resource. Never set either for a real game.
+  room.game = createInitialState(humans, crypto.randomInt(2 ** 31), {
+    testCards: process.env.FAM_TEST_CARDS === '1',
+    startResources: DEV ? 100 : 0,
+  });
+  saveRoom(room);
+  broadcast(room);
 }
 
 function seatOf(socket) {
@@ -238,9 +260,16 @@ io.on('connection', (socket) => {
     if (player.id !== room.hostId) throw new UserError('Only the host can start');
     if (room.game && !isGameOver(room.game)) throw new UserError('Game already running');
     if (room.players.length < MIN_PLAYERS) throw new UserError(`Need at least ${MIN_PLAYERS} players`);
-    room.game = createInitialState(room.players.map((p) => p.id));
-    saveRoom(room);
-    broadcast(room);
+    dealNewGame(room);
+    return {};
+  }));
+
+  // DEV MODE ONLY: throw the current game away and deal a fresh one to the
+  // same room and players, so testing doesn't need a new room every time.
+  socket.on('dev_restart', handle(() => {
+    if (!DEV) throw new UserError('Restart is only available in dev mode');
+    const { room } = seatOf(socket);
+    dealNewGame(room);
     return {};
   }));
 

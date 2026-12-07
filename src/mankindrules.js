@@ -1,0 +1,793 @@
+//This module contains the rules for For All Mankind, and is the game logic engine
+
+/* Game State: 
+
+
+    "GAMEPLAY"
+    phase: "setup", "play", "finish" (setup is for board selection, play is for gameplay, finish is to show finish state) 
+    round: int (1,2,3,...)
+    currentSeat: int between 0 and 3 (including bots)
+    winner: seat number (0-3), or nullok, I
+    version: default 1
+    players = [{PLAYER}] - all the card info per player, index is the player ID in order. Array order is turn order
+
+
+    BOARD: 
+    planets: {planet #: peg #}
+    slots: {"colony:mars:1": 2, "research:lunar": 1, "bonus:farthestOut": 0}
+
+
+    PLAYER: 
+    id: player ID, or randomly generated for bot. 
+    name: str
+    is_bot: t/f
+    color: str
+    resources: {iron, oxygen, water, fuel}
+    espionage: [list of espionage cards]
+    discard: [list of used espionage cards]
+    nukes: int, how many nukes they have
+
+    ----description of espionage card
+    espionage card: {type: 'doubleAgents', roundGiven: 5}
+
+    BANK:
+    resources: {iron, oxygen, water, fuel}
+    nukes: #
+    espionage: [shuffled list of espionage]. 
+
+
+    OTHER:
+    rng - generator current value
+    log: [actions].
+
+*/
+
+// ===========================================================================
+// Implementation.
+// Rule: this module stays PURE. No sockets, no files, no Math.random(),
+// no Date.now(). Randomness comes only from random(state) below.
+// ===========================================================================
+
+import {
+  RESOURCES, ORBITS, COLONIES, PLAYER_COLORS, ESPIONAGE_CARDS, ESPIONAGE_PRICE, COLONY_BASE_COST,
+  pegPoint, RULER_UNIT, RULER_MAX,
+} from '../shared/board-data.js';
+
+// ---------------------------------------------------------------------------
+// Constants (RULES.md §2, §4, §6.2)
+// ---------------------------------------------------------------------------
+
+export const SEATS = 4; // always 4 seats; bots fill the empty ones
+export const MIN_PLAYERS = 1; // humans needed to start
+export const MAX_PLAYERS = 4;
+export const WIN_VP = 10;
+export const SHIPS_PER_PLAYER = 10;
+export const RESOURCE_IDS = Object.keys(RESOURCES); // ['iron', 'oxygen', 'water', 'fuel']
+export const BANK_RESOURCES_START = 25; // of each resource
+export const BANK_NUKES_START = 12;
+// What every colony costs before fuel (§6.2).
+export { COLONY_BASE_COST }; // lives in board-data.js so the HUD can show it
+
+// Espionage deck makeup (44 cards). Type ids are camelCase like the rest of the data.
+export const ESPIONAGE_DECK = {
+  doubleAgents: 2,
+  reverseEngineering: 2,
+  hackThePlanet: 3,
+  stowawayDrones: 3,
+  insiderTrading: 1,
+  misplacedShipments: 5,
+  secretNuclear: 12,
+};
+
+// Same idea as in rules.js: "the player broke a rule" vs "our code has a bug".
+export class IllegalMoveError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'IllegalMoveError';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Randomness (seeded, stored in state.rng)
+// ---------------------------------------------------------------------------
+
+// Returns a number in [0, 1) and ADVANCES state.rng, so the next call differs
+// and a saved game resumes the same sequence after a restart.
+//
+// This is "mulberry32", a small, well-known generator. Its whole memory is
+// one 32-bit integer (state.rng), which is what makes it easy to save as JSON.
+//   1. Step the counter by a fixed odd constant (| 0 keeps it a 32-bit int).
+//   2. Scramble a copy of it with multiplies and shifts (Math.imul is a
+//      32-bit multiply; >>> is an unsigned shift).
+//   3. Turn the scrambled 32-bit value into a fraction: divide by 2^32.
+// Same starting state.rng -> same sequence of numbers, every time.
+// Exported only so the tests can check it.
+export function random(state) {
+  state.rng = (state.rng + 0x6d2b79f5) | 0;
+  let t = state.rng;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+// Whole number from 0 to n-1, e.g. randomInt(state, 6) + 1 is a die roll.
+export function randomInt(state, n) {
+  return Math.floor(random(state) * n);
+}
+
+// Shuffles `list` in place using random(state) and returns it.
+// Fisher-Yates: walk from the last item to the first, swapping each one with
+// a random item at or before it. Every order is equally likely.
+// (Sorting with a random comparator looks shorter, but it's biased.)
+export function shuffle(state, list) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = randomInt(state, i + 1); // 0..i
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+// ---------------------------------------------------------------------------
+// Setup (RULES.md §3)
+// ---------------------------------------------------------------------------
+
+// humans: [{ id: 'p1', name: 'Vaibhav' }, ...] in seat order (1 to 4 of them).
+// seed:   any integer; the server passes crypto.randomInt(2 ** 31).
+// Returns a complete round-1 state in the shape described at the top.
+// Later (STEPS.md group 3) Earth choice and planet placement become a real
+// setup phase; for now both are random.
+//
+// options.testCards (TESTING ONLY): every human also starts with one of each
+// other espionage card, usable from round 1. These are extra cards made up
+// for testing, not taken from the deck, so card totals won't match the box.
+//
+// options.startResources (TESTING ONLY): a number, e.g. 100. Every human's
+// hand is set to that many of each resource after the normal Earth payout.
+// Made up, not taken from the Bank, so resource totals won't add up to 25s.
+export function createInitialState(humans, seed, options = {}) {
+  if (!Array.isArray(humans) || humans.length < MIN_PLAYERS || humans.length > MAX_PLAYERS) {
+    throw new RangeError(`Need ${MIN_PLAYERS}-${MAX_PLAYERS} human players`);
+  }
+  if (new Set(humans.map((h) => h.id)).size !== humans.length) {
+    throw new Error('Duplicate player ids');
+  }
+  if (!Number.isInteger(seed)) throw new TypeError('seed must be an integer');
+
+  const state = {
+    phase: 'play',
+    round: 1,
+    currentSeat: 0,
+    winner: null,
+    version: 1,
+    players: [],
+    planets: {},
+    slots: {},
+    bank: {
+      resources: Object.fromEntries(RESOURCE_IDS.map((r) => [r, BANK_RESOURCES_START])),
+      nukes: BANK_NUKES_START,
+      espionage: [],
+    },
+    rng: seed,
+    log: [],
+  };
+
+  // Humans take the first seats, bots fill the rest. Player 1 is always human (§14.1).
+  for (let seat = 0; seat < SEATS; seat++) state.players.push(createPlayer(seat, humans[seat]));
+
+  state.planets = startingPlanets(state);
+  state.bank.espionage = shuffle(state, buildDeck());
+  addLog(state, { type: 'gameStart' });
+
+  // Every player starts with one Secret Nuclear Facilities card, taken out of
+  // the deck so the card totals stay right (§3.1).
+  for (const player of state.players) {
+    const i = state.bank.espionage.findIndex((card) => card.type === 'secretNuclear');
+    const [card] = state.bank.espionage.splice(i, 1);
+    player.espionage.push({ ...card, roundGiven: state.round });
+  }
+
+  if (options.testCards) {
+    for (const player of state.players.filter((p) => !p.is_bot)) {
+      for (const type of Object.keys(ESPIONAGE_DECK)) {
+        if (type !== 'secretNuclear') player.espionage.push({ type, roundGiven: 0 });
+      }
+    }
+  }
+
+  // Earth bases: a random, different Earth slot per seat. The ship goes on
+  // the board and the slot's production is the starting hand (§3.2).
+  const earths = shuffle(state, COLONIES.earth.map((_, i) => i));
+  state.players.forEach((player, seat) => {
+    const slot = `colony:earth:${earths[seat]}`;
+    state.slots[slot] = seat;
+    moveFromBank(state, seat, earthProduction(earths[seat]));
+    addLog(state, { type: 'earth', seat, slot });
+  });
+
+  if (options.startResources) {
+    for (const player of state.players.filter((p) => !p.is_bot)) {
+      for (const r of RESOURCE_IDS) player.resources[r] = options.startResources;
+    }
+  }
+
+  return state;
+}
+
+// One entry of state.players. human is { id, name }, or undefined for a bot.
+function createPlayer(seat, human) {
+  return {
+    id: human ? human.id : `bot${seat}`, // "bot" prefix can never match a server id ("p1")
+    name: human ? human.name : `Bot ${seat + 1}`,
+    is_bot: !human,
+    color: PLAYER_COLORS[seat],
+    resources: Object.fromEntries(RESOURCE_IDS.map((r) => [r, 0])),
+    espionage: [],
+    discard: [],
+    nukes: 0,
+  };
+}
+
+// All 44 cards as a flat list, e.g. [{ type: 'doubleAgents', roundGiven: null }, ...].
+function buildDeck() {
+  return Object.entries(ESPIONAGE_DECK).flatMap(([type, count]) =>
+    Array.from({ length: count }, () => ({ type, roundGiven: null })));
+}
+
+// What Earth slot i produces: 1 of each resource + 1 more of its specialty,
+// where the specialty is COLONIES.earth[i].
+function earthProduction(i) {
+  const produced = Object.fromEntries(RESOURCE_IDS.map((r) => [r, 1]));
+  produced[COLONIES.earth[i]] += 1;
+  return produced;
+}
+
+// Starting peg for every orbit, random for now.
+// Later: new-player layout or the planet draft (§3.3).
+function startingPlanets(state) {
+  return Object.fromEntries(ORBITS.map((orbit) => [orbit.id, randomInt(state, orbit.pegs)]));
+}
+
+// ---------------------------------------------------------------------------
+// Moves
+// ---------------------------------------------------------------------------
+
+// The server calls this with its player id ('p1'), not a seat number.
+// Checks first, then changes a COPY, so an illegal move can never leave the
+// real state half-updated.
+export function applyMove(state, playerId, move) {
+  if (state.phase !== 'play') throw new IllegalMoveError('The game is not in progress');
+  const seat = seatOf(state, playerId);
+  if (seat === -1) throw new IllegalMoveError('You are not in this game');
+  if (state.currentSeat !== seat) throw new IllegalMoveError('It is not your turn');
+  if (typeof move !== 'object' || move === null) throw new IllegalMoveError('Move must be an object');
+
+  const next = structuredClone(state);
+  switch (move.type) {
+    case 'endTurn':
+      endTurn(next, seat);
+      break;
+    case 'activateEspionage':
+      activateEspionage(next, seat, move);
+      break;
+    case 'buyEspionage':
+      buyEspionage(next, seat);
+      break;
+    case 'buildColony':
+      buildColony(next, seat, move);
+      break;
+    default:
+      throw new IllegalMoveError(`Unknown move type: ${move.type}`);
+  }
+  runBots(next);
+  next.version += 1;
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Espionage cards (RULES.md §8)
+// ---------------------------------------------------------------------------
+
+// Every card effect has two parts:
+//   options(state, seat, budget) -> { reason } if it can't be used right now,
+//       otherwise the choices the player can make, e.g. { targets: [1, 3] }.
+//       `budget` is the player's resources AFTER paying the card's own
+//       activation cost (Stowaway Drones needs it for the colony cost).
+//       These options are sent to the player (getPlayerView), so the HUD can
+//       only offer valid choices.
+//   apply(state, seat, move, options) -> changes `state` in place and returns
+//       details for the log. `move` holds the player's choice; it must match
+//       one of `options` or the move is illegal.
+// A card type missing here can't be activated yet (Hack the Planet needs
+// research powers, which don't exist yet).
+const ESPIONAGE_EFFECTS = {
+  // "Add one TACTICAL NUKE to your stockpile." The nuke comes from the Bank.
+  secretNuclear: {
+    options: (state) => (state.bank.nukes > 0 ? {} : { reason: 'No nukes left in the Bank' }),
+    apply: (state, seat) => {
+      state.bank.nukes -= 1;
+      state.players[seat].nukes += 1;
+      return {};
+    },
+  },
+
+  // "Draw any three resource cards from the Bank."
+  // move.take: { iron, oxygen, water, fuel } adding up to 3.
+  insiderTrading: {
+    options: (state) => (sumResources(state.bank.resources) >= 3 ? {} : { reason: 'The Bank has fewer than 3 cards left' }),
+    apply: (state, seat, { take }) => {
+      const amounts = readResources(take, 'take');
+      if (sumResources(amounts) !== 3) throw new IllegalMoveError('Pick exactly 3 resource cards');
+      for (const r of RESOURCE_IDS) {
+        if (amounts[r] > state.bank.resources[r]) throw new IllegalMoveError(`The Bank doesn't have ${amounts[r]} ${RESOURCES[r].label}`);
+      }
+      return { took: moveFromBank(state, seat, amounts) };
+    },
+  },
+
+  // "Steal a random resource card from all other players." No choice to make.
+  misplacedShipments: {
+    options: (state, seat) => (otherSeats(state, seat).some((s) => totalCards(state.players[s]) > 0)
+      ? {} : { reason: 'Nobody else has any resource cards' }),
+    apply: (state, seat) => {
+      const from = [];
+      for (const victim of otherSeats(state, seat)) {
+        const resource = randomResourceIn(state, state.players[victim].resources);
+        if (!resource) continue;
+        state.players[victim].resources[resource] -= 1;
+        state.players[seat].resources[resource] += 1;
+        from.push(victim);
+        // Only the thief and the victim learn which resource it was.
+        for (const to of [seat, victim]) addLog(state, { type: 'stoleResource', seat, victim, resource, to });
+      }
+      return { from };
+    },
+  },
+
+  // "Steal a random espionage card from another player's hand."
+  // move.target: the seat to steal from.
+  doubleAgents: {
+    options: (state, seat) => {
+      const targets = otherSeats(state, seat).filter((s) => state.players[s].espionage.length > 0);
+      return targets.length ? { targets } : { reason: 'Nobody else has any espionage cards' };
+    },
+    apply: (state, seat, { target }, options) => {
+      if (!options.targets.includes(target)) throw new IllegalMoveError('Pick a player who has espionage cards');
+      const hand = state.players[target].espionage;
+      const [card] = hand.splice(randomInt(state, hand.length), 1);
+      // It's a new card for you, so the 1-round wait starts again.
+      state.players[seat].espionage.push({ type: card.type, roundGiven: state.round });
+      for (const to of [seat, target]) addLog(state, { type: 'stoleCard', seat, victim: target, card: card.type, to });
+      return { target };
+    },
+  },
+
+  // "Reproduce the power of any espionage card in another player's discard pile."
+  // move.copy: the card type to copy, plus whatever that card needs
+  // (e.g. move.target when copying Double Agents). You pay Reverse
+  // Engineering's cost, not the copied card's; the copied card stays put.
+  reverseEngineering: {
+    options: (state, seat, budget) => {
+      const copies = [];
+      for (const type of new Set(otherSeats(state, seat).flatMap((s) => state.players[s].discard.map((c) => c.type)))) {
+        if (type === 'reverseEngineering' || !ESPIONAGE_EFFECTS[type]) continue; // nothing to copy
+        const opts = ESPIONAGE_EFFECTS[type].options(state, seat, budget);
+        if (!opts.reason) copies.push({ type, ...opts });
+      }
+      return copies.length ? { copies } : { reason: 'No usable card in another player\'s discard pile' };
+    },
+    apply: (state, seat, move, options) => {
+      const copy = options.copies.find((c) => c.type === move.copy);
+      if (!copy) throw new IllegalMoveError('Pick a card from another player\'s discard pile');
+      return { copy: copy.type, ...ESPIONAGE_EFFECTS[copy.type].apply(state, seat, move, copy) };
+    },
+  },
+
+  // "Build a colony, without paying the fuel cost, on any one planet where
+  // another player already has a colony." You still pay the base colony
+  // cost (§6.2). move.slot: the colony slot, e.g. 'colony:mars:1'.
+  stowawayDrones: {
+    options: (state, seat, budget) => {
+      if (shipsLeft(state, seat) === 0) return { reason: 'You have no ships left' };
+      if (RESOURCE_IDS.some((r) => budget[r] < (COLONY_BASE_COST[r] ?? 0))) {
+        return { reason: `Also needs the colony cost: ${describeResources(COLONY_BASE_COST)}` };
+      }
+      const slots = [];
+      for (const planet of Object.keys(COLONIES)) {
+        const ids = COLONIES[planet].map((_, i) => `colony:${planet}:${i}`);
+        const othersHere = ids.some((id) => state.slots[id] !== undefined && state.slots[id] !== seat);
+        if (othersHere) slots.push(...ids.filter((id) => state.slots[id] === undefined));
+      }
+      return slots.length ? { slots } : { reason: 'No planet with another player\'s colony has room' };
+    },
+    apply: (state, seat, { slot }, options) => {
+      if (!options.slots.includes(slot)) throw new IllegalMoveError('Pick a free colony on a planet another player has colonized');
+      payBank(state, seat, COLONY_BASE_COST);
+      state.slots[slot] = seat;
+      return { slot, buildPaid: { ...COLONY_BASE_COST } };
+    },
+  },
+};
+
+// Can `seat` activate their espionage card number `index` right now?
+// Returns { ok: false, reason } (written for the player), or
+// { ok: true, ...choices } with the card's options (see ESPIONAGE_EFFECTS).
+// activateEspionage uses the same function, so the button and the server
+// can never disagree.
+export function canActivate(state, seat, index) {
+  const player = state.players[seat];
+  const card = player?.espionage[index];
+  if (!card) return { ok: false, reason: 'You don\'t have that card' };
+  if (state.phase !== 'play' || state.currentSeat !== seat) return { ok: false, reason: 'Only on your turn' };
+  // Held for at least 1 full round: a card received in round 3 is usable from round 4.
+  // (Executive Privilege will skip this once research powers exist.)
+  if (card.roundGiven >= state.round) return { ok: false, reason: `Usable from round ${card.roundGiven + 1}` };
+  const effect = ESPIONAGE_EFFECTS[card.type];
+  if (!effect) return { ok: false, reason: 'This card\'s effect isn\'t built yet' };
+  const cost = ESPIONAGE_CARDS[card.type].cost;
+  const short = RESOURCE_IDS.filter((r) => player.resources[r] < (cost[r] ?? 0));
+  if (short.length) return { ok: false, reason: `Not enough ${short.map((r) => RESOURCES[r].label).join(' or ')}` };
+  const budget = Object.fromEntries(RESOURCE_IDS.map((r) => [r, player.resources[r] - (cost[r] ?? 0)]));
+  const options = effect.options(state, seat, budget);
+  if (options.reason) return { ok: false, reason: options.reason };
+  return { ok: true, ...options };
+}
+
+// move: { type: 'activateEspionage', index, ...choices }. Pay the cost to
+// the Bank, do the effect, put the card on your own discard pile (single use).
+function activateEspionage(state, seat, move) {
+  if (!Number.isInteger(move.index)) throw new IllegalMoveError('Pick a card to activate');
+  const check = canActivate(state, seat, move.index);
+  if (!check.ok) throw new IllegalMoveError(check.reason);
+
+  const player = state.players[seat];
+  const [card] = player.espionage.splice(move.index, 1);
+  const paid = { ...ESPIONAGE_CARDS[card.type].cost };
+  payBank(state, seat, paid);
+  // Log first so the public "activated" line comes before any private
+  // "you stole …" lines the effect adds; the effect's details are merged in after.
+  const entry = { round: state.round, type: 'activate', seat, card: card.type, paid };
+  state.log.push(entry);
+  Object.assign(entry, ESPIONAGE_EFFECTS[card.type].apply(state, seat, move, check));
+  player.discard.push({ ...card, roundUsed: state.round });
+  checkWin(state, seat);
+}
+
+// Can `seat` buy an espionage card right now? { ok: true } or { ok: false, reason }.
+// Sent to the player in their view (actions.buyEspionage), so the Buy button
+// is enabled by the same check the move uses.
+export function canBuyEspionage(state, seat) {
+  if (state.phase !== 'play' || state.currentSeat !== seat) return { ok: false, reason: 'Only on your turn' };
+  if (state.bank.espionage.length === 0) return { ok: false, reason: 'The espionage deck is empty' };
+  const short = shortfall(state.players[seat].resources, ESPIONAGE_PRICE);
+  return short ? { ok: false, reason: short } : { ok: true };
+}
+
+// move: { type: 'buyEspionage' }. Pay the price to the Bank and draw the top
+// card of the deck (§8). Everyone sees that you bought one; only you see which.
+function buyEspionage(state, seat) {
+  const check = canBuyEspionage(state, seat);
+  if (!check.ok) throw new IllegalMoveError(check.reason);
+  const player = state.players[seat];
+  payBank(state, seat, ESPIONAGE_PRICE);
+  const card = state.bank.espionage.shift(); // top of the deck
+  player.espionage.push({ type: card.type, roundGiven: state.round }); // usable next round
+  addLog(state, { type: 'buyEspionage', seat, paid: { ...ESPIONAGE_PRICE } });
+  addLog(state, { type: 'drewCard', seat, card: card.type, to: seat });
+}
+
+// ---------------------------------------------------------------------------
+// Colonies (RULES.md §6)
+// ---------------------------------------------------------------------------
+
+// Ruler distance between two planets where they are right now: the straight
+// line, in Ruler units, rounded UP (a partial unit counts as a whole one) and
+// capped at RULER_MAX. Different planets are always at least 1 apart.
+export function rulerDistance(state, from, to) {
+  if (from === to) return 0;
+  // The tiny tolerance stops 1.0000000001 (float noise) rounding up to 2.
+  const units = Math.ceil(straightLine(state, from, to) / RULER_UNIT - 1e-9);
+  return Math.min(RULER_MAX, Math.max(1, units));
+}
+
+// The exact distance between two planets in drawing units, before rounding.
+function straightLine(state, from, to) {
+  const [x1, y1] = pegPoint(from, state.planets[from]);
+  const [x2, y2] = pegPoint(to, state.planets[to]);
+  return Math.hypot(x2 - x1, y2 - y1);
+}
+
+const isOuter = (planet) => ORBITS.find((o) => o.id === planet).group === 'outer';
+
+// FUEL per Ruler unit: 1 between Inner Planets, 2 to or from an Outer one.
+export function fuelRate(from, to) {
+  return isOuter(from) || isOuter(to) ? 2 : 1;
+}
+
+// Planets `seat` has a ship on, so can measure fuel from (Earth base included).
+function launchPlanets(state, seat) {
+  return [...new Set(ownedBy(state, seat)
+    .filter((slot) => slot.startsWith('colony:'))
+    .map((slot) => slot.split(':')[1]))];
+}
+
+// The cheapest way for `seat` to reach `planet`: { from, distance, rate, fuel }.
+// Distance 0 (no fuel) if you already have a colony there.
+// Ties on fuel are common (everything past 5 units counts as 5), so they go
+// to the planet that's really nearest; otherwise Earth would always win them.
+function cheapestRoute(state, seat, planet) {
+  let best = null;
+  for (const from of launchPlanets(state, seat)) {
+    const distance = rulerDistance(state, from, planet);
+    const rate = fuelRate(from, planet);
+    const route = { from, distance, rate, fuel: distance * rate, length: straightLine(state, from, planet) };
+    if (!best || route.fuel < best.fuel || (route.fuel === best.fuel && route.length < best.length)) best = route;
+  }
+  const { length, ...result } = best;
+  return result;
+}
+
+// Every free colony slot and what it would cost `seat` to build there now.
+// Returns { ok, reason, slots: [{ slot, planet, from, distance, rate, fuel,
+// cost, affordable, reason }] }. ok = you can build somewhere right now.
+// The slot list is filled in even when ok is false, so the HUD can still
+// show prices. buildColony uses this same function, so the highlighted
+// slots and the server always agree.
+export function colonyOptions(state, seat) {
+  const hand = state.players[seat].resources;
+  const slots = [];
+  for (const planet of Object.keys(COLONIES)) {
+    COLONIES[planet].forEach((_, i) => {
+      const slot = `colony:${planet}:${i}`;
+      if (state.slots[slot] !== undefined) return; // taken
+      const route = cheapestRoute(state, seat, planet);
+      const cost = { ...COLONY_BASE_COST };
+      if (route.fuel) cost.fuel = (cost.fuel ?? 0) + route.fuel;
+      const short = shortfall(hand, cost);
+      slots.push({ slot, planet, ...route, cost, affordable: !short, reason: short });
+    });
+  }
+  return { ...canBuildAny(state, seat, slots), slots };
+}
+
+// The "can I press Buy colony at all" part of colonyOptions.
+function canBuildAny(state, seat, slots) {
+  if (state.phase !== 'play' || state.currentSeat !== seat) return { ok: false, reason: 'Only on your turn' };
+  if (shipsLeft(state, seat) === 0) return { ok: false, reason: 'You have no ships left' };
+  if (!slots.length) return { ok: false, reason: 'Every colony is taken' };
+  if (!slots.some((s) => s.affordable)) {
+    const cheapest = slots.reduce((a, b) => (sumResources(b.cost) < sumResources(a.cost) ? b : a));
+    return { ok: false, reason: `Can't afford a colony yet. Cheapest: ${cheapest.reason.replace(/^Need/, 'need')}` };
+  }
+  return { ok: true, reason: null };
+}
+
+// move: { type: 'buildColony', slot: 'colony:mars:1' }. Pay base + fuel to
+// the Bank and put a ship on the slot (§6.3).
+function buildColony(state, seat, { slot }) {
+  const { ok, reason, slots } = colonyOptions(state, seat);
+  if (!ok) throw new IllegalMoveError(reason);
+  const option = slots.find((s) => s.slot === slot);
+  if (!option) throw new IllegalMoveError('Pick a free colony');
+  if (!option.affordable) throw new IllegalMoveError(option.reason);
+  payBank(state, seat, option.cost);
+  state.slots[slot] = seat;
+  addLog(state, { type: 'buildColony', seat, slot, from: option.from, distance: option.distance, paid: option.cost });
+  checkWin(state, seat);
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers for the effects
+// ---------------------------------------------------------------------------
+
+// The other seats, in turn order after `seat`.
+function otherSeats(state, seat) {
+  return Array.from({ length: SEATS - 1 }, (_, k) => (seat + 1 + k) % SEATS);
+}
+
+function sumResources(amounts) {
+  return RESOURCE_IDS.reduce((sum, r) => sum + (amounts[r] ?? 0), 0);
+}
+
+// "1 Iron, 1 Water, 2 Oxygen" (for reasons shown to players).
+function describeResources(amounts) {
+  return RESOURCE_IDS.filter((r) => amounts[r]).map((r) => `${amounts[r]} ${RESOURCES[r].label}`).join(', ');
+}
+
+// Validates a { iron, oxygen, water, fuel } object that came from a player.
+function readResources(value, name) {
+  if (typeof value !== 'object' || value === null) throw new IllegalMoveError(`Missing ${name}`);
+  const amounts = {};
+  for (const r of RESOURCE_IDS) {
+    const n = value[r] ?? 0;
+    if (!Number.isInteger(n) || n < 0) throw new IllegalMoveError(`Bad amount of ${RESOURCES[r].label}`);
+    amounts[r] = n;
+  }
+  return amounts;
+}
+
+// A random card from a hand ({ iron: 2, fuel: 1, ... }): every CARD is
+// equally likely, so a resource you hold more of is more likely to go.
+// Returns the resource id, or null for an empty hand.
+function randomResourceIn(state, hand) {
+  const total = sumResources(hand);
+  if (total === 0) return null;
+  let pick = randomInt(state, total);
+  for (const r of RESOURCE_IDS) {
+    if (pick < hand[r]) return r;
+    pick -= hand[r];
+  }
+  return null;
+}
+
+// Pay `amounts` from a player's hand into the Bank. Check first; this doesn't.
+function payBank(state, seat, amounts) {
+  const hand = state.players[seat].resources;
+  for (const [r, n] of Object.entries(amounts)) {
+    hand[r] -= n;
+    state.bank.resources[r] += n;
+  }
+}
+
+// null if `hand` covers `cost`, else e.g. "Need 1 more Iron and 2 more Fuel".
+function shortfall(hand, cost) {
+  const missing = RESOURCE_IDS.filter((r) => hand[r] < (cost[r] ?? 0));
+  if (!missing.length) return null;
+  return `Need ${missing.map((r) => `${cost[r] - hand[r]} more ${RESOURCES[r].label}`).join(' and ')}`;
+}
+
+// RULES.md §4: you win the moment your 10th ship is on the board.
+function checkWin(state, seat) {
+  if (state.winner === null && vpOf(state, seat) >= WIN_VP) {
+    state.winner = seat;
+    state.phase = 'finish';
+    addLog(state, { type: 'win', seat });
+  }
+}
+
+// RULES.md §13.2-13.3. Changes `state` in place (it's already the copy).
+function endTurn(state, seat) {
+  const gained = collectResources(state, seat);
+  addLog(state, { type: 'collect', seat, gained });
+
+  state.currentSeat = (seat + 1) % SEATS;
+  if (state.currentSeat === 0) {
+    rotatePlanets(state);
+    state.round += 1;
+    addLog(state, { type: 'roundStart' });
+  }
+}
+
+// Bots take their turns straight away whenever it's a bot's seat, so a human
+// is always the one being waited on. For now a bot turn is just "collect
+// resources and pass"; the dice actions (§14.2) come later.
+// Seat 0 is always human, so this loop always stops.
+function runBots(state) {
+  while (state.phase === 'play' && state.players[state.currentSeat].is_bot) {
+    endTurn(state, state.currentSeat);
+  }
+}
+
+// Pay productionOf(state, seat) from the bank into the player's resources.
+// If the bank runs short, the player gets what's left (house rule for now,
+// see STEPS.md group 0). Returns what was actually given, for the log.
+function collectResources(state, seat) {
+  return moveFromBank(state, seat, productionOf(state, seat));
+}
+
+// Moves up to `amounts` of each resource from the bank to a player.
+// Returns what was actually moved.
+function moveFromBank(state, seat, amounts) {
+  const hand = state.players[seat].resources;
+  const given = {};
+  for (const r of RESOURCE_IDS) {
+    const n = Math.min(amounts[r] ?? 0, state.bank.resources[r]);
+    state.bank.resources[r] -= n;
+    hand[r] += n;
+    given[r] = n;
+  }
+  return given;
+}
+
+// Every planet moves 1 peg counter-clockwise (§13.3).
+function rotatePlanets(state) {
+  for (const orbit of ORBITS) {
+    state.planets[orbit.id] = (state.planets[orbit.id] + 1) % orbit.pegs;
+  }
+}
+
+// Log entries are data, not sentences; the client words them (hud.js).
+// Shape: { round, type, seat?, ...details, to? }. `to` = only that seat sees it.
+function addLog(state, entry) {
+  state.log.push({ round: state.round, ...entry });
+}
+
+// ---------------------------------------------------------------------------
+// Derived values (computed from state, never stored)
+// ---------------------------------------------------------------------------
+
+// Seat number for a server player id, or -1.
+export function seatOf(state, playerId) {
+  return state.players.findIndex((p) => p.id === playerId);
+}
+
+// Slot ids owned by `seat`, e.g. ['colony:earth:2', 'research:lunar'].
+export function ownedBy(state, seat) {
+  return Object.keys(state.slots).filter((slot) => state.slots[slot] === seat);
+}
+
+// Every ship on the board is 1 VP.
+export function vpOf(state, seat) {
+  return ownedBy(state, seat).length;
+}
+
+export function shipsLeft(state, seat) {
+  return SHIPS_PER_PLAYER - vpOf(state, seat);
+}
+
+// True if `seat` owns every colony slot on `planetId` (§6.5).
+export function hasMonopoly(state, seat, planetId) {
+  return COLONIES[planetId].every((_, i) => state.slots[`colony:${planetId}:${i}`] === seat);
+}
+
+// What `seat` collects at the end of its turn: Earth base + every colony,
+// doubled on planets where it has a monopoly.
+export function productionOf(state, seat) {
+  const total = Object.fromEntries(RESOURCE_IDS.map((r) => [r, 0]));
+  for (const slot of ownedBy(state, seat)) {
+    const [kind, planet, index] = slot.split(':');
+    if (kind !== 'colony') continue;
+    if (planet === 'earth') {
+      const earth = earthProduction(Number(index));
+      for (const r of RESOURCE_IDS) total[r] += earth[r];
+    } else {
+      total[COLONIES[planet][Number(index)]] += hasMonopoly(state, seat, planet) ? 2 : 1;
+    }
+  }
+  return total;
+}
+
+// Total resource cards in a player's hand.
+export function totalCards(player) {
+  return RESOURCE_IDS.reduce((sum, r) => sum + player.resources[r], 0);
+}
+
+export function isGameOver(state) {
+  return state.winner !== null;
+}
+
+// ---------------------------------------------------------------------------
+// Hidden information
+// ---------------------------------------------------------------------------
+
+// What `playerId` is allowed to see. The server sends this, never `state`.
+//   - other players' resources and espionage cards are replaced by counts
+//   - the deck becomes a count; rng is removed (it would predict the deck)
+//   - log entries meant for another seat (`to`) are removed
+//   - every player gets the derived numbers the HUD shows (vp, shipsLeft,
+//     cardCount, espionageCount), so the client never re-does rule maths
+//   - your own espionage cards say whether you can activate them now, and
+//     `actions` says which player-bar buttons you can use
+//   - `you` is your seat number
+export function getPlayerView(state, playerId) {
+  const you = seatOf(state, playerId);
+  const { rng, bank, ...rest } = structuredClone(state);
+  return {
+    ...rest,
+    you,
+    players: rest.players.map((p, seat) => ({
+      ...p,
+      vp: vpOf(state, seat),
+      shipsLeft: shipsLeft(state, seat),
+      cardCount: totalCards(p),
+      espionageCount: p.espionage.length,
+      resources: seat === you ? p.resources : null,
+      // Your own cards come with `activation` ({ ok, reason }) so the HUD
+      // can enable the Activate button without knowing the rules itself.
+      espionage: seat === you ? p.espionage.map((card, i) => ({ ...card, activation: canActivate(state, seat, i) })) : null,
+    })),
+    bank: { resources: bank.resources, nukes: bank.nukes, espionageCount: bank.espionage.length },
+    // Which of the player bar's buttons you can use right now, and why not.
+    actions: you === -1 ? {} : { buyEspionage: canBuyEspionage(state, you), buildColony: colonyOptions(state, you) },
+    log: rest.log.filter((entry) => entry.to === undefined || entry.to === you),
+  };
+}

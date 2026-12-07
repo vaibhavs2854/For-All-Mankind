@@ -15,6 +15,8 @@ playable end to end before adding the actions, cards and bots one at a time.
 
 ## 0. Missing information (needed before some tasks)
 - [ ] Ruler mapping: how a distance between two pegs converts to a Ruler number 1–5 (ask friend)
+  - [x] Provisional: straight line ÷ `RULER_UNIT`, rounded up, capped at 5 (Venus 295° → Earth 329.5° = 1)
+  - [ ] Re-measure `RULER_UNIT` once `ORBITS` radii match the real board (1 unit = 2.2 in)
 - [ ] Full FUEL cost details from the Field Guide (§6.2)
 - [ ] Research costs, all 9 (§7)
 - [ ] Research powers, all 9 (only Executive Privilege is quoted in full)
@@ -114,24 +116,24 @@ playable end to end before adding the actions, cards and bots one at a time.
 ---
 
 ## 5. Distance and fuel cost (§6.2)
-- [ ] Peg → board position (angle and radius), shared with board.js
-- [ ] Distance between two planets in Ruler units (needs the mapping from group 0)
-- [ ] Fuel cost for building on a target planet
-  - [ ] Try every planet where the player has a ship; use the cheapest
-  - [ ] ×1 between two Inner planets, ×2 if either end is Outer
-  - [ ] 0 if the player already has a colony on the target planet
-  - [ ] Does the Earth ship count as "a ship on Earth"? (check, probably yes)
+- [x] Peg → board position (angle and radius), shared with board.js (`pegPoint`)
+- [x] Distance between two planets in Ruler units (`rulerDistance`, provisional mapping)
+- [x] Fuel cost for building on a target planet
+  - [x] Try every planet where the player has a ship; use the cheapest
+  - [x] ×1 between two Inner planets, ×2 if either end is Outer
+  - [x] 0 if the player already has a colony on the target planet
+  - [x] Does the Earth ship count as "a ship on Earth"? (yes, §6.1)
 - [ ] Unit tests with the rulebook examples: Mars → Venus = 3 fuel, Mars → Jupiter = 10 fuel
 
 ---
 
 ## 6. Actions (each is a move: validate, then update state; throws if illegal)
-- [ ] Build colony (§6.3)
-  - [ ] Slot is free; player has ships left; can pay base cost + fuel cost
-  - [ ] Pay the bank, place the ship
-  - [ ] Check for a new monopoly
+- [x] Build colony (§6.3)
+  - [x] Slot is free; player has ships left; can pay base cost + fuel cost
+  - [x] Pay the bank, place the ship
+  - [x] Check for a new monopoly (automatic: `productionOf` derives it)
   - [ ] Check bonus tokens (Farthest Out)
-  - [ ] Check for a win
+  - [x] Check for a win
 - [ ] Buy research (§7)
   - [ ] Unowned, affordable, any tier in any order
   - [ ] Pay, place the ship

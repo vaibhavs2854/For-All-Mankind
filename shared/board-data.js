@@ -42,6 +42,24 @@ export const ORBITS = [
   { id: 'pluto', name: 'Pluto', group: 'outer', r: 655, pegs: 40, offset: 3.1, color: '#ece3cf' },
 ];
 
+// Where peg `peg` of orbit `orbitId` is, in SVG drawing units: [x, y] with
+// the sun at 0,0. Angles go counter-clockwise from 3 o'clock; SVG's y axis
+// points down, hence the minus. The board draws planets here and the rules
+// measure fuel distances from here, so the two can't disagree.
+export function pegPoint(orbitId, peg) {
+  const orbit = ORBITS.find((o) => o.id === orbitId);
+  const a = ((orbit.offset + (peg * 360) / orbit.pegs) * Math.PI) / 180;
+  return [orbit.r * Math.cos(a), -orbit.r * Math.sin(a)];
+}
+
+// The Ruler (RULES.md §6.2): how long 1 Ruler unit is, in SVG drawing units.
+// Calibrated so the Venus hole at 295° to the Earth hole at 329.5° (the
+// holes beside the lower Venus and Earth labels) is exactly 1 unit.
+// TEMPORARY: our orbit radii aren't to scale yet. Once ORBITS matches the
+// real board, re-measure this (2.2 in on the real board).
+export const RULER_UNIT = 113.59;
+export const RULER_MAX = 5; // the Ruler's scale stops at 5; anything longer counts as 5
+
 // The speckled band between Mars and Jupiter. No pegs or orbit lines.
 export const ASTEROID_BELT = { rIn: 292, rOut: 362 };
 
@@ -87,3 +105,34 @@ export const BONUSES = [
 
 // Ship colors seen in the photo. Real assignment comes later.
 export const PLAYER_COLORS = ['#7b4bd1', '#2f9e44', '#f2a51a', '#f4f4f4'];
+
+// What buying one espionage card from the Bank costs (RULES.md §8).
+// Base cost of every colony (RULES.md §6.2); Fuel is added on top by distance.
+export const COLONY_BASE_COST = { iron: 1, water: 1, oxygen: 2 };
+
+export const ESPIONAGE_PRICE = { iron: 1, water: 1, oxygen: 1 };
+
+// Espionage cards: what's printed on each card (RULES.md §8, §14.4).
+// Ids match ESPIONAGE_DECK in src/mankindrules.js. `cost` is the activation
+// cost in the card's corner (RULES.md "Activation costs"); `text` is the
+// human effect as printed on the card.
+// `accent` is the card's colour on screen.
+export const ESPIONAGE_CARDS = {
+  doubleAgents: { name: 'Double Agents', cost: { iron: 2 }, text: 'Steal a random espionage card from another player\'s hand.', accent: '#e4dcf2' },
+  reverseEngineering: { name: 'Reverse Engineering', cost: { iron: 2 }, text: 'Reproduce the power of any espionage card in another player\'s discard pile.', accent: '#6fd3c9' },
+  hackThePlanet: {
+    name: 'Hack the Planet',
+    cost: { iron: 2 },
+    text: 'For the rest of your turn, you may use the powers of every Research currently owned by all players.',
+    accent: '#7ee08f',
+  },
+  stowawayDrones: { name: 'Stowaway Drones', cost: { iron: 2 }, text: 'Build a colony, without paying the fuel cost, on any one planet where another player already has a colony.', accent: '#8ab4ff' },
+  insiderTrading: { name: 'Insider Trading', cost: { iron: 1 }, text: 'Draw any three resource cards from the Bank.', accent: '#f2c12e' },
+  misplacedShipments: { name: '"Misplaced" Shipments', cost: { iron: 1 }, text: 'Steal a random resource card from all other players.', accent: '#f0a35e' },
+  secretNuclear: {
+    name: 'Secret Nuclear Facilities',
+    cost: { iron: 3 },
+    text: 'Add one Tactical Nuke to your stockpile.',
+    accent: '#ff6b5e',
+  },
+};

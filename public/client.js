@@ -1,6 +1,12 @@
 // Browser client. It holds NO game logic: it shows whatever state the server
 // sends and turns button clicks into move intents. The server decides
 // everything; at most the client greys out buttons for convenience.
+//
+// Loaded as a module (type="module" in index.html) so it can import the
+// board and HUD drawing code. `io` is still a global from socket.io.js.
+
+import { renderBoardState } from './board.js';
+import { renderHud } from './hud.js';
 
 const socket = io(); // connects to the same host that served the page; auto-reconnects
 const $ = (id) => document.getElementById(id);
@@ -67,12 +73,23 @@ $('join').onclick = () => {
 $('start').onclick = () =>
   socket.emit('start_game', {}, (res) => res.ok || showError(res.error));
 
-for (const btn of document.querySelectorAll('#moves button')) {
-  btn.onclick = () =>
-    socket.emit('move', { type: 'add', amount: Number(btn.dataset.amount) }, (res) => res.ok || showError(res.error));
+function sendMove(move) {
+  socket.emit('move', move, (res) => res.ok || showError(res.error));
 }
 
+// hud.js rebuilds the player bar on every update, so listen on the bar itself
+// (it never gets replaced) instead of on the button.
+$('player-bar').addEventListener('click', (event) => {
+  if (event.target.closest('#end-turn')) sendMove({ type: 'endTurn' });
+});
+
 $('copy').onclick = () => navigator.clipboard.writeText($('share-link').value);
+
+// Dev mode only: the server refuses this unless it was started with FAM_DEV=1.
+$('dev-restart').onclick = () => {
+  if (!confirm('Throw this game away and deal a new one for everyone in the room?')) return;
+  socket.emit('dev_restart', {}, (res) => res.ok || showError(res.error));
+};
 
 // ---- Rendering --------------------------------------------------------
 // Rebuild the room UI from `view` every time. With state this small, that's
@@ -80,19 +97,25 @@ $('copy').onclick = () => navigator.clipboard.writeText($('share-link').value);
 
 function render() {
   // Which screen? No room = home page. In a room but no game yet = waiting
-  // room. Game started = the board (with the Race to 21 test game below it).
+  // room. Game started = the board.
   const inGame = Boolean(view?.game);
   $('lobby').hidden = Boolean(view);
-  $('room').hidden = !view;
+  $('room').hidden = !view || inGame;
   $('game-screen').hidden = !inGame;
-  $('legacy-title').hidden = !inGame;
   document.body.classList.toggle('in-game', inGame); // full-width layout (style.css)
+  $('turn-banner').hidden = !inGame;
+  $('dev-restart').hidden = !(inGame && view.dev);
+  // "(Your turn)" in the browser tab, so you notice from another tab.
+  const myTurn = inGame && view.game.phase === 'play' && view.game.currentSeat === view.game.you;
+  document.title = `${myTurn ? '(Your turn) ' : ''}Vaibhav's Game Room`;
   if (!view) return;
   hideError();
 
   const { code, players, hostId, you, game } = view;
-  const nameOf = (id) => players.find((p) => p.id === id)?.name ?? '?';
-  const turnId = game && !game.winner ? game.players[game.currentPlayerIndex] : null;
+  if (game) {
+    renderBoardState(game);
+    renderHud(game, { sendMove });
+  }
 
   $('room-code').textContent = code;
   $('share-link').value = `${location.origin}/room/${code}`;
@@ -103,27 +126,20 @@ function render() {
       const li = document.createElement('li');
       li.textContent =
         p.name + (p.id === you ? ' (you)' : '') + (p.id === hostId ? ' ★ host' : '') + (p.connected ? '' : ' · away');
-      li.classList.toggle('turn', p.id === turnId);
       li.classList.toggle('away', !p.connected);
       return li;
     }),
   );
 
-  $('game').hidden = !game;
-  if (game) {
-    $('total').textContent = `${game.total} / ${game.target}`;
-    $('game-status').textContent = game.winner
-      ? `${nameOf(game.winner)} wins!`
-      : turnId === you ? 'Your turn' : `${nameOf(turnId)}'s turn`;
-    for (const btn of document.querySelectorAll('#moves button')) {
-      btn.disabled = turnId !== you || game.total + Number(btn.dataset.amount) > game.target;
-    }
-  }
+  // The game always has 4 seats; bots take the ones humans don't.
+  const bots = 4 - players.length;
+  $('bot-note').textContent = bots > 0
+    ? `${bots} bot${bots === 1 ? '' : 's'} will fill the empty seat${bots === 1 ? '' : 's'}.`
+    : 'All 4 seats are filled.';
 
-  const canStart = you === hostId && (!game || game.winner);
+  const canStart = you === hostId && !game;
   $('start').hidden = !canStart;
-  $('start').disabled = players.length < 2;
-  $('start').textContent = game ? 'Play again' : players.length < 2 ? 'Waiting for players…' : 'Start game';
+  $('start').textContent = 'Start game';
 }
 
 function setStatus(text, kind) {

@@ -9,11 +9,14 @@
 <body>
   <header>
     <h1>Vaibhav's Game Room</h1>
+    <span id="turn-banner" class="turn-banner" hidden></span>
+    <!-- Dev mode only (npm run dev / dev:cards): deal a fresh game in this room -->
+    <button id="dev-restart" class="dev-restart" hidden>↺ Restart game (dev)</button>
     <span id="status" class="status">connecting…</span>
   </header>
 
-  <!-- For All Mankind game screen (design sketch, no functionality yet).
-       Hidden until the game starts; client.js render() shows it.
+  <!-- For All Mankind game screen. Hidden until the game starts;
+       client.js render() shows it and draws it from the server's state.
          board-area  : the board (board.js) + Bonuses/Research/Colonies panels
          player-bar  : your cards, actions, End turn (hud.js)
          sidebar     : players, bank, log (hud.js) -->
@@ -24,9 +27,11 @@
     </div>
     <div id="player-bar"></div>
     <aside id="sidebar"></aside>
+    <!-- DESIGN PREVIEW: every espionage card design (hud.js drawSpyGallery).
+         Delete this line and drawSpyGallery() when no longer needed. -->
+    <section id="spy-gallery" class="spy-gallery"></section>
   </div>
 
-  <h2 id="legacy-title" class="legacy-title" hidden>Race to 21 (test game)</h2>
   <p id="error" class="error" hidden></p>
 
   <!-- Lobby: shown until we're in a room -->
@@ -49,23 +54,14 @@
 
     <h2>Players</h2>
     <ul id="players"></ul>
+    <p id="bot-note"></p>
 
-    <div id="game">
-      <p id="game-status"></p>
-      <p id="total" class="total"></p>
-      <div class="row" id="moves">
-        <button data-amount="1">+1</button>
-        <button data-amount="2">+2</button>
-        <button data-amount="3">+3</button>
-      </div>
-    </div>
     <button id="start" hidden>Start game</button>
   </section>
 
   <!-- Served automatically by the Socket.IO server -->
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/client.js"></script>
-  <script type="module" src="/board.js"></script>
-  <script type="module" src="/hud.js"></script>
+  <!-- client.js imports board.js and hud.js itself -->
+  <script type="module" src="/client.js"></script>
 </body>
 </html>

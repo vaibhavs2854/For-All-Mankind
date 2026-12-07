@@ -252,7 +252,8 @@ Powers mentioned in the source (the rest are only in the Field Guide):
 
 ## 8. Espionage Cards
 
-- **Buying:** pay the cost listed in the Field Guide and draw the top card of the deck.
+- **Buying:** pay **1 Iron + 1 Water + 1 Oxygen** (from the Field Guide) and draw the top card
+  of the deck.
 - **When you can use one:**
   - Only **during your own turn**.
   - Only after it has been **in your hand for at least 1 full round**. Executive Privilege
@@ -262,14 +263,44 @@ Powers mentioned in the source (the rest are only in the Field Guide):
 - **Single use.** After activating it, put it in **your own personal discard pile**. These
   discard piles are used by the Central Intelligence bonus and by Reverse Engineering.
 
-Card effects mentioned in the source:
+### Activation costs
 
-- **Hack the Planet** (activation cost: 2 IRON): "For the rest of your turn, you may use the
-  powers of every RESEARCH currently owned by all players."
-- **Secret Nuclear Facilities:** "Add one TACTICAL NUKE to your stockpile."
-- The other cards' effects for human players (Double Agents, Reverse Engineering, Stowaway
-  Drones, Insider Trading, "Misplaced" Shipments) are printed on the cards and were not in the
-  source. Their **bot** versions are in [14.4](#144-bot-espionage-cards).
+Confirmed from the physical cards:
+
+| Card | Activation cost |
+|---|---|
+| Hack the Planet | 2 Iron |
+| Secret Nuclear Facilities | 3 Iron |
+| Double Agents | 2 Iron |
+| Reverse Engineering | 2 Iron |
+| Stowaway Drones | 2 Iron |
+| Insider Trading | 1 Iron |
+| "Misplaced" Shipments | 1 Iron |
+
+### Card effects (human players)
+
+Hack the Planet and Secret Nuclear Facilities come from the source; the rest were confirmed
+from the physical cards. Bots use different versions (see [14.4](#144-bot-espionage-cards)).
+
+| Card | Effect |
+|---|---|
+| Hack the Planet | "For the rest of your turn, you may use the powers of every RESEARCH currently owned by all players." |
+| Secret Nuclear Facilities | "Add one TACTICAL NUKE to your stockpile." |
+| Double Agents | Steal a random espionage card from another player's hand. |
+| Reverse Engineering | Reproduce the power of any espionage card in another player's discard pile. |
+| Stowaway Drones | Build a colony, without paying the fuel cost, on any one planet where another player already has a colony. |
+| Insider Trading | Draw any three resource cards from the Bank. |
+| "Misplaced" Shipments | Steal a random resource card from all other players. |
+
+How we play these where the card text leaves room (house rulings, change if wrong):
+
+- **Stowaway Drones:** you still pay the base colony cost (1 Iron, 1 Water, 2 Oxygen); only
+  the FUEL cost is skipped.
+- **Reverse Engineering:** you pay Reverse Engineering's cost, not the copied card's. The
+  copied card stays in its owner's discard pile. Reverse Engineering itself can't be copied.
+- **Double Agents:** the stolen card is new to you, so the 1-round wait starts again.
+- **"Misplaced" Shipments:** players with no resource cards are skipped. Only the thief and
+  the victim learn which resource was taken.
 
 ---
 
@@ -459,8 +490,6 @@ include them. You'll need them to implement the game:
 
 - **Research costs and powers.** Only Executive Privilege is quoted in full. Silver Shield and
   International Friendship Station are only hinted at in the bot notes.
-- **Espionage Card purchase cost**, plus the **human effects and activation costs** of every card
-  except Hack the Planet (2 Iron) and Secret Nuclear Facilities.
 - **The suggested new-player planet layout** (a diagram in the printed rulebook).
 - **Ruler mapping:** the Ruler has two identical 1–5 scales. How a straight-line distance on the
   board converts to a Ruler number is still to be confirmed with someone who owns the game.

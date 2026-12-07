@@ -4,20 +4,33 @@ body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; 
    client.js render() adds/removes the class. */
 body.in-game { max-width: none; margin: 0.75rem 1rem; padding: 0; }
 body.in-game h1 { margin: 0 0 0.5rem; font-size: 1.5rem; }
-/* The Race to 21 test UI stays narrow under the wide board. */
-#lobby, #room, #error, .legacy-title { max-width: 34rem; }
-.legacy-title { margin: 2rem 0 0.5rem; padding-top: 1rem; border-top: 1px solid #ccc; }
-header { display: flex; align-items: baseline; justify-content: space-between; }
+#lobby, #room, #error { max-width: 34rem; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+/* Whose turn it is, in the middle of the header (hud.js drawTurnBanner).
+   --player is the current player's colour. */
+.turn-banner {
+  align-self: center; display: inline-flex; align-items: center; gap: 0.5rem;
+  padding: 0.3rem 0.9rem; border-radius: 999px; border: 2px solid var(--player);
+  background: #f4f2ec; color: #4a4f5a; font-weight: 600;
+}
+.turn-banner::before {
+  content: ""; width: 0.75rem; height: 0.75rem; border-radius: 50%;
+  background: var(--player); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35); /* outline so white shows */
+}
+.turn-banner.mine { background: #252c3c; color: #fff; box-shadow: 0 0 0 3px rgb(47 158 68 / 0.35); }
+/* Dev-mode Restart button (dashed orange so it never looks like part of the game). */
+.dev-restart {
+  align-self: center; padding: 0.25rem 0.7rem; border-radius: 6px; cursor: pointer;
+  border: 2px dashed #e67e22; background: #fff4e8; color: #a8550f; font-weight: 600; font-size: 0.85rem;
+}
+.dev-restart:hover { background: #ffe6cc; }
 section { display: grid; gap: 0.75rem; }
 .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 input, button { font: inherit; padding: 0.4rem 0.6rem; }
 #code { width: 5rem; text-transform: uppercase; }
 #share-link { flex: 1; min-width: 10rem; }
 ul { padding-left: 1.2rem; margin: 0; }
-li.turn { font-weight: bold; }
-li.turn::before { content: "▶ "; }
 li.away { opacity: 0.5; }
-.total { font-size: 3rem; font-weight: bold; margin: 0; }
 .status[data-kind="ok"] { color: green; }
 .status[data-kind="bad"] { color: #c00; }
 .error { background: #fee; color: #900; padding: 0.5rem; border-radius: 4px; }
@@ -118,6 +131,93 @@ li.away { opacity: 0.5; }
 }
 .card.back-nuke { background: #2a2a2e; border-color: #f2c12e; }
 
+/* Espionage card faces (hud.js espionageCard). --accent is the card type's
+   colour; the icon inherits it through `color`. */
+.card.spy {
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: calc(var(--card-h) * 0.05) calc(var(--card-h) * 0.04) calc(var(--card-h) * 0.045); box-sizing: border-box; overflow: hidden;
+  background: radial-gradient(circle at 50% 42%, #4f2580 0%, #2d1450 70%);
+  border-color: var(--accent); color: var(--accent);
+  box-shadow: inset 0 0 0 2px #2d1450, inset 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent), 0 2px 3px rgb(0 0 0 / 0.35);
+}
+.spy .spy-icon { --icon: calc(var(--card-h) * 5 / 7 * 0.66); flex: none; width: var(--icon); height: var(--icon); margin-top: calc(var(--card-h) * 0.08); }
+.spy .spy-name {
+  font: 700 clamp(0.45rem, calc(var(--card-h) / 15), 0.62rem)/1.1 system-ui, sans-serif;
+  text-transform: uppercase; letter-spacing: 0.04em; text-align: center;
+}
+/* Activation cost, top-left like the printed card. */
+.spy .spy-cost {
+  position: absolute; top: 4px; left: 4px; display: flex; align-items: center; gap: 2px;
+  padding: 1px 2px 1px 5px; border-radius: 999px; background: #f4f2ec; box-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
+  font: 700 0.65rem/1 system-ui, sans-serif; color: #1d1f24;
+}
+/* The fan: every card after the first slides left over the one before it,
+   leaving ~40% of each lower card showing. Hover lifts a card to read it. */
+.spy-stack { display: flex; align-items: center; }
+.spy-stack .card + .card { margin-left: calc(var(--card-h) * 5 / 7 * -0.6); }
+.spy-stack .card { transition: transform 0.12s; }
+.spy-stack .card:hover { transform: translateY(-8px); z-index: 1; }
+/* DESIGN PREVIEW row under the game screen (hud.js drawSpyGallery). */
+.spy-gallery { grid-column: 1 / -1; grid-row: 3; border-radius: 6px; overflow: hidden; background: #252c3c; }
+.spy-gallery-cards { display: flex; flex-wrap: wrap; gap: 1rem; padding: 1rem; }
+.spy-gallery .card { --card-h: 11rem; }
+/* Your cards are clickable; a card you can activate right now glows. */
+#player-bar .spy-stack .card { cursor: pointer; }
+.spy-stack .card.ready { box-shadow: inset 0 0 0 2px #2d1450, 0 0 0 2px #2f9e44, 0 0 10px 2px rgb(47 158 68 / 0.7); }
+.spy-stack .card.selected { transform: translateY(-10px); z-index: 2; }
+
+/* The card bubble (hud.js openSpyPopover), placed above the clicked card. */
+.spy-popover {
+  position: fixed; z-index: 20; width: 15rem; padding: 0.7rem 0.8rem;
+  background: #fff; color: #1d1f24; border-radius: 8px; border-top: 4px solid var(--accent);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35); font-size: 0.85rem;
+}
+.spy-popover::after { /* the little pointer down to the card */
+  content: ""; position: absolute; top: 100%; left: calc(var(--arrow-x) - 8px);
+  border: 8px solid transparent; border-top-color: #fff;
+}
+.spy-popover-name { font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; }
+.spy-popover-cost { margin-top: 0.2rem; color: #555; }
+.spy-popover-cost .enough { color: #23803a; font-weight: 600; }
+.spy-popover-cost .short { color: #c0392b; font-weight: 600; }
+.spy-popover p { margin: 0.45rem 0; line-height: 1.35; }
+.spy-popover-reason { margin-bottom: 0.45rem; color: #c0392b; font-weight: 600; }
+.spy-popover-note { color: #555; font-size: 0.8rem; }
+/* Choices a card needs (who to steal from, which resources, ...). */
+.spy-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin: 0.3rem 0 0.5rem; font-weight: 600; }
+.spy-choice select { font: inherit; font-weight: 400; padding: 0.15rem 0.2rem; max-width: 100%; }
+.spy-subchoice { padding-left: 0.6rem; border-left: 3px solid #e3e0d8; }
+.spy-subchoice p { color: #555; font-size: 0.8rem; margin: 0.2rem 0; }
+/* Log lines only you can see (what was stolen from/by you). */
+.log .log-private { font-style: italic; color: #6b4a96; }
+.spy-popover .activate {
+  width: 100%; padding: 0.45rem; border-radius: 6px; border: none; cursor: pointer;
+  background: #2f9e44; color: #fff; font-weight: 700;
+}
+.spy-popover .activate:disabled { background: #c9cbd0; color: #6b6f78; cursor: not-allowed; }
+/* Buy espionage button: label with the price underneath (hud.js drawPlayerBar). */
+#player-bar .buy-spy { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; padding: 0.3rem 0.6rem; line-height: 1.1; }
+.buy-spy .price { display: flex; gap: 0.4rem; }
+.buy-spy .chip { display: inline-flex; align-items: center; gap: 2px; font-size: 0.8rem; }
+.buy-spy .chip .res-icon { width: 14px; height: 14px; }
+.buy-spy .chip.short { color: #ff8a80; }
+.buy-spy .chip.short .res-icon { outline: 2px solid #ff5a4e; outline-offset: 1px; border-radius: 50%; }
+
+/* Espionage card you got this round: "New" tag, and a one-off "dealt" animation. */
+.spy .spy-new {
+  position: absolute; top: 4px; right: 4px; padding: 1px 5px; border-radius: 999px;
+  background: #f2c12e; color: #2d1450; font: 800 0.55rem/1.3 system-ui, sans-serif; text-transform: uppercase;
+}
+.spy-stack .card.arrived { animation: spy-dealt 0.9s ease-out; }
+@keyframes spy-dealt {
+  0% { transform: translateY(-30px) rotate(-8deg); opacity: 0; }
+  50% { transform: translateY(0) rotate(0); opacity: 1; box-shadow: 0 0 0 3px #f2c12e, 0 0 18px 4px rgb(242 193 46 / 0.8); }
+}
+.card.spy-empty {
+  border: 2px dashed rgb(255 255 255 / 0.25); box-shadow: none;
+  font: 600 0.7rem system-ui, sans-serif; color: rgb(255 255 255 / 0.45);
+}
+
 /* ---------- Player bar (below the board) ---------- */
 #player-bar {
   display: flex; align-items: stretch; gap: 0.9rem; padding: 0.6rem 0.9rem; overflow: hidden;
@@ -132,12 +232,13 @@ li.away { opacity: 0.5; }
 #player-bar button {
   font-weight: 600; border-radius: 6px; border: 1px solid #5d6b86; background: #36405a; color: #e8ecf2; cursor: pointer;
 }
-#player-bar button:hover { background: #445072; }
+#player-bar button:hover:not(:disabled) { background: #445072; }
+#player-bar button:disabled { opacity: 0.45; cursor: not-allowed; }
 #player-bar .end-turn {
   margin-left: auto; align-self: center; flex: none; padding: 0.9rem 1.3rem; font-size: 1.1rem;
   background: #2f9e44; border-color: #23803a;
 }
-#player-bar .end-turn:hover { background: #37b24d; }
+#player-bar .end-turn:hover:not(:disabled) { background: #37b24d; }
 
 /* ---------- Sidebar (players, bank, log) ---------- */
 #sidebar { display: flex; flex-direction: column; gap: 0.6rem; min-height: 0; }
@@ -168,7 +269,42 @@ li.away { opacity: 0.5; }
   #game-screen { --board: calc(100vw - 2rem); --panel-width: 100%; grid-template-columns: 1fr; }
   #board-area { flex-direction: column; }
   #sidebar { grid-column: 1; grid-row: 3; height: auto; }
+  .spy-gallery { grid-row: 4; }
   #player-bar { height: auto; flex-wrap: wrap; }
   .board-panels { height: auto; }
   .panel-row { min-height: 2.4rem; }
 }
+
+/* Build mode (hud.js setBuildMode): gold sparkle on colonies you can afford,
+   a dashed ring on free ones you can't, everything else on the panels dims. */
+.build-mode .board-panels .slot { opacity: 0.3; transition: opacity 0.2s; }
+.build-mode .board-panels .slot.can-build,
+.build-mode .board-panels .slot.cant-build { opacity: 1; cursor: pointer; }
+.slot.can-build { animation: colony-glow 1.1s ease-in-out infinite alternate; }
+.slot.can-build::after { /* a little twinkle in the corner */
+  content: "✦"; position: absolute; top: -0.55em; right: -0.45em; font-size: 0.75rem;
+  color: #ffe17a; text-shadow: 0 0 4px #f2c12e; animation: colony-twinkle 1.6s ease-in-out infinite;
+  pointer-events: none;
+}
+.slot.cant-build { outline: 2px dashed #8a8579; outline-offset: 2px; }
+.slot.can-build.selected, .slot.cant-build.selected { outline: 3px solid #fff; outline-offset: 3px; }
+@keyframes colony-glow {
+  from { box-shadow: 0 0 0 2px #f2c12e, 0 0 6px 2px rgb(242 193 46 / 0.45); }
+  to { box-shadow: 0 0 0 3px #ffe17a, 0 0 16px 6px rgb(242 193 46 / 0.9); }
+}
+@keyframes colony-twinkle {
+  0%, 100% { opacity: 0.2; transform: scale(0.7) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.15) rotate(45deg); }
+}
+#player-bar .buy-colony.active { background: #f2c12e; color: #1d1f24; border-color: #f2c12e; }
+/* The fuel route on the board while hovering a lit colony (board.js showRoute). */
+.route-line { stroke: #f2c12e; stroke-width: 4; stroke-dasharray: 14 10; stroke-linecap: round; }
+.route-label {
+  fill: #ffe17a; font: 700 28px system-ui, sans-serif; text-anchor: middle;
+  paint-order: stroke; stroke: #111; stroke-width: 6px;
+}
+/* Colony bubble: base / fuel breakdown, then Cancel + Build. */
+.colony-breakdown { margin: 0.35rem 0; padding: 0.35rem 0.5rem; background: #f4f2ec; border-radius: 6px; font-size: 0.8rem; line-height: 1.45; }
+.popover-buttons { display: flex; gap: 0.4rem; }
+.popover-buttons .cancel { flex: 1; padding: 0.45rem; border-radius: 6px; border: 1px solid #c9cbd0; background: #fff; cursor: pointer; font-weight: 600; }
+.popover-buttons .activate { flex: 2; }

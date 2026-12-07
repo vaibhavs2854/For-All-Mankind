@@ -7,32 +7,14 @@
 // Drawing is split the same way the server will split state:
 //   initBoard()           draws everything printed on the board (once)
 //   renderBoardState(s)   draws what moves: planet positions and ships
-// Right now renderBoardState gets DEMO_STATE. Later client.js will call it with
-// the state the server sends.
+// client.js calls renderBoardState with the game state the server sends.
 
 import {
   RESOURCES, ORBITS, ASTEROID_BELT, DISC_RADIUS, SUN_RADIUS, SPOKES,
-  COLONIES, RESEARCH, BONUSES, PLAYER_COLORS,
+  COLONIES, RESEARCH, BONUSES, PLAYER_COLORS, pegPoint,
 } from '/shared/board-data.js';
 
 const NS = 'http://www.w3.org/2000/svg';
-
-// Planet positions (peg index per orbit) copied from the photo, plus a few
-// ships so the slots have something to show. Placeholder only.
-const DEMO_STATE = {
-  planets: { mercury: 2, venus: 3, earth: 1, mars: 4, jupiter: 13, saturn: 5, uranus: 13, neptune: 4, pluto: 27 },
-  // slot id -> player index (color)
-  ships: {
-    'bonus:farthestOut': 0,
-    'research:silverShield': 3,
-    'research:lunar': 1,
-    'colony:earth:0': 2,
-    'colony:earth:1': 1,
-    'colony:earth:2': 3,
-    'colony:earth:3': 0,
-    'colony:mars:0': 1,
-  },
-};
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -164,6 +146,8 @@ function drawDisc(svg) {
   }
   svg.append(sun);
 
+  // Build mode's dashed fuel line (showRoute), under the planets.
+  svg.append(el('g', { id: 'route-layer' }));
   // Planets and ships get drawn into this layer by renderBoardState.
   svg.append(el('g', { id: 'planet-layer' }));
 }
@@ -205,7 +189,7 @@ function drawPlanets(planets) {
   for (const orbit of ORBITS) {
     const peg = planets[orbit.id];
     if (peg === undefined) continue;
-    const [x, y] = polar(orbit.r, pegAngle(orbit, peg));
+    const [x, y] = pegPoint(orbit.id, peg);
     const r = orbit.id === 'mercury' ? 17 : 22;
     const g = el('g', { class: 'planet', transform: `translate(${x} ${y})` }, el('title', {}, `${orbit.name} (peg ${peg})`));
     if (orbit.rings) {
@@ -292,10 +276,12 @@ export function shipIcon(color) {
       el('path', { d: 'M0,-11 C3,-7 3.5,-2 3.2,4 L7.5,8 L7.5,10 L2.5,8.5 L0,10.5 L-2.5,8.5 L-7.5,10 L-7.5,8 L-3.2,4 C-3.5,-2 -3,-7 0,-11 Z' })));
 }
 
-function drawShips(ships) {
+// slots: slot id -> owning seat (game.slots). Ship colour = that player's colour.
+function drawShips(slots, players) {
   for (const old of document.querySelectorAll('.board-panels .ship')) old.remove();
-  for (const [slotId, player] of Object.entries(ships)) {
-    document.querySelector(`[data-slot="${slotId}"]`)?.append(shipIcon(PLAYER_COLORS[player]));
+  for (const [slotId, seat] of Object.entries(slots)) {
+    const color = players[seat]?.color ?? PLAYER_COLORS[seat];
+    document.querySelector(`[data-slot="${slotId}"]`)?.append(shipIcon(color));
   }
 }
 
@@ -308,10 +294,26 @@ export function initBoard() {
   drawPanels(document.getElementById('board-panels'));
 }
 
-export function renderBoardState({ planets = {}, ships = {} }) {
+// game: the view from the server (planets = orbit id -> peg, slots, players).
+export function renderBoardState({ planets = {}, slots = {}, players = [] }) {
   drawPlanets(planets);
-  drawShips(ships);
+  drawShips(slots, players);
 }
 
-initBoard();
-renderBoardState(DEMO_STATE);
+// Build mode: a dashed line from the planet you'd launch from to the target,
+// with the Ruler distance in the middle. planets = game.planets (id -> peg).
+export function showRoute(planets, from, to, label) {
+  const layer = document.getElementById('route-layer');
+  if (!from || from === to) return layer.replaceChildren();
+  const [x1, y1] = pegPoint(from, planets[from]);
+  const [x2, y2] = pegPoint(to, planets[to]);
+  layer.replaceChildren(
+    el('line', { x1, y1, x2, y2, class: 'route-line' }),
+    el('text', { x: (x1 + x2) / 2, y: (y1 + y2) / 2, class: 'route-label', dy: -10 }, label));
+}
+
+export function clearRoute() {
+  document.getElementById('route-layer')?.replaceChildren();
+}
+
+initBoard(); // the printed board is the same in every game, so draw it once
