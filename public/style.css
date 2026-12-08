@@ -526,3 +526,70 @@ span.trade-clock { display: inline-block; padding: 0.1rem 0.45rem; border-radius
 
 /* End-of-turn resource cards flying from the Bank (hud.js flyCard). */
 .flying-card { position: fixed; z-index: 35; margin: 0; pointer-events: none; box-shadow: 0 6px 14px rgb(0 0 0 / 0.45); }
+
+/* ---------- Game over screen (hud.js drawGameOver) ---------- */
+.game-over { z-index: 50; overflow: hidden; }
+.game-over-dialog { max-height: calc(100vh - 2rem); overflow-y: auto; box-sizing: border-box; width: min(44rem, 94vw); text-align: center; position: relative; z-index: 1; }
+.game-over-title { font-size: 1.8rem; font-weight: 900; color: var(--accent); text-shadow: 0 1px 0 rgb(0 0 0 / 0.25); }
+.game-over-sub { color: #555; margin: 0.2rem 0 0.9rem; }
+.final-scores { width: 100%; border-collapse: collapse; margin-bottom: 1rem; font-size: 0.9rem; }
+.final-scores th { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: #777; padding: 0.3rem 0.4rem; border-bottom: 2px solid #e2e3e6; }
+.final-scores td { padding: 0.45rem 0.4rem; border-bottom: 1px solid #eee; }
+.final-scores td.num { text-align: center; font-variant-numeric: tabular-nums; }
+.final-scores td.vp { font-weight: 900; font-size: 1.05rem; }
+.final-scores td.who { text-align: left; font-weight: 600; white-space: nowrap; }
+.final-scores td.who .player-ship { display: inline-block; width: 1.2rem; vertical-align: middle; margin-right: 0.3rem; }
+.final-scores td.who .player-ship svg { width: 100%; height: auto; }
+.final-scores td.tokens { font-size: 0.8rem; color: #555; }
+.final-scores td.rank { width: 2rem; font-weight: 800; color: #888; }
+.final-scores tr.winner { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.game-over-wait { flex: 2; align-self: center; color: #555; font-weight: 600; }
+.game-over .confetti { position: absolute; top: 0; z-index: 2; border-radius: 2px; pointer-events: none; }
+.show-results {
+  position: fixed; z-index: 50; top: 4.2rem; left: 50%; transform: translateX(-50%); padding: 0.5rem 1rem;
+  border-radius: 999px; border: none; background: #f2c12e; color: #1d1f24; font-weight: 800; cursor: pointer;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.35);
+}
+
+/* ---------- Discard pile (hud.js discardPile) ---------- */
+/* The last card you used, dimmed, with the count; click for the tray. */
+#player-bar .discard-pile {
+  cursor: pointer; filter: grayscale(0.65) brightness(0.8); transition: transform 0.12s, filter 0.12s;
+  box-shadow: inset 0 0 0 2px #2d1450, 3px -3px 0 -1px #3a3f4a, 6px -6px 0 -2px #2b2f38, 0 2px 3px rgb(0 0 0 / 0.35);
+}
+#player-bar .discard-pile:hover, #player-bar .discard-pile.open { transform: translateY(-4px); filter: grayscale(0.2) brightness(0.95); }
+#player-bar .discard-pile.arrived { animation: spy-dealt 0.9s ease-out; }
+.card.discard-empty { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.05em; }
+.discard-tray .card { cursor: default; filter: grayscale(0.35); }
+.discard-tray .card:hover { transform: none; }
+.discard-item { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; }
+.discard-round { font: 600 0.7rem system-ui, sans-serif; color: #aab3c2; }
+
+/* ---------- Setup phase: the player bar is a message until you pick (hud.js drawSetupPrompt) ---------- */
+#player-bar.setup-prompt { justify-content: center; align-items: center; }
+.setup-message { text-align: center; }
+.setup-title { font-size: 1.6rem; font-weight: 800; letter-spacing: 0.01em; }
+.setup-title .player-name { color: var(--player); }
+.setup-sub { margin-top: 0.35rem; color: #aab3c2; font-size: 0.95rem; }
+.final-scores td.has-breakdown { cursor: help; text-decoration: underline dotted #999; text-underline-offset: 3px; }
+.game-over-section { margin: 0.2rem 0 0.1rem; text-align: left; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #888; }
+
+/* ---------- Trade window: colonies, research, espionage cards, nukes ---------- */
+.trade-dialog { max-height: calc(100vh - 2rem); overflow-y: auto; box-sizing: border-box; }
+.trade-grid > .trade-column:not(.trade-targets) { align-items: stretch; }
+.trade-grid > .trade-column:not(.trade-targets) > .trade-heading,
+.trade-grid > .trade-column:not(.trade-targets) > .trade-row { align-self: center; }
+.trade-extras { margin-top: 0.35rem; padding-top: 0.4rem; border-top: 1px solid #eceef1; }
+.trade-subheading { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #888; margin-bottom: 0.3rem; text-align: center; }
+.trade-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; justify-content: center; }
+.trade-item {
+  --item: #8d9196; padding: 0.2rem 0.5rem; border-radius: 999px; border: 2px solid color-mix(in srgb, var(--item) 55%, #fff);
+  background: #fff; color: #1d1f24; font: 600 0.72rem/1.3 system-ui, sans-serif; cursor: pointer;
+}
+.trade-item.selected { background: color-mix(in srgb, var(--item) 22%, #fff); border-color: var(--item); box-shadow: 0 0 0 1px var(--item); }
+.trade-item:disabled { cursor: default; }
+.trade-item:disabled:not(.selected) { opacity: 0.35; }
+.trade-stepper { margin-top: 0.35rem; padding-top: 0.4rem; border-top: 1px solid #eceef1; align-self: stretch; justify-content: center; }
+.trade-stepper-label { min-width: 6.5rem; text-align: right; font-size: 0.78rem; font-weight: 600; color: #444; }
+.trade-card-picker { margin: 0.6rem 0 0.2rem; padding: 0.5rem; border-radius: 8px; background: #f5f0fc; }
+.trade-chip.extra { padding: 0 0.35rem; border-radius: 999px; background: #eef0f3; font-size: 0.75rem; }

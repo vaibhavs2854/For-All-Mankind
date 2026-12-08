@@ -26,6 +26,10 @@
     espionage: [list of espionage cards]
     discard: [list of used espionage cards]
     nukes: int, how many nukes they have
+    stats: end-of-game numbers, kept as the game goes (see countAcquired)
+      acquired: {start, collected, stolen, insider, traded}: resource cards gained, by how
+      used: {colonies, research, buyEspionage, activate, traded}: resource cards spent, on what
+      nukes: {launched, landed}: nukes you launched, and how many hit (weren't blocked)
 
     ----description of espionage card
     espionage card: {type: 'doubleAgents', roundGiven: 5}
@@ -135,12 +139,19 @@ export function shuffle(state, list) {
 // humans: [{ id: 'p1', name: 'Vaibhav' }, ...] in seat order (1 to 4 of them).
 // seed:   any integer; the server passes crypto.randomInt(2 ** 31).
 // Returns a complete round-1 state in the shape described at the top.
-// Later (STEPS.md group 3) Earth choice and planet placement become a real
-// setup phase; for now both are random.
+// Earth bases are picked in a setup phase (options.chooseEarth) or at random.
+// Planet placement is still random (STEPS.md group 3).
 //
 // options.testCards (TESTING ONLY): every human also starts with one of each
 // other espionage card, usable from round 1. These are extra cards made up
 // for testing, not taken from the deck, so card totals won't match the box.
+//
+// options.chooseEarth: start in the 'setup' phase, where players pick their
+// Earth base in reverse order, Player 4 first (chooseEarth). Off: random Earth bases, straight
+// into play. The server sets it; most tests leave it off.
+//
+// options.randomSeats: shuffle the turn order (see seatOrder). The server
+// always sets it; the tests leave it off so seats are predictable.
 //
 // options.startResources (TESTING ONLY): a number, e.g. 100. Every human's
 // hand is set to that many of each resource after the normal Earth payout.
@@ -172,8 +183,11 @@ export function createInitialState(humans, seed, options = {}) {
     log: [],
   };
 
-  // Humans take the first seats, bots fill the rest. Player 1 is always human (§14.1).
-  for (let seat = 0; seat < SEATS; seat++) state.players.push(createPlayer(seat, humans[seat]));
+  // Who sits where (= turn order). undefined = a bot.
+  for (const [seat, human] of seatOrder(humans, seed, options.randomSeats).entries()) {
+    state.players.push(createPlayer(seat, human));
+  }
+  nameBots(state, seed);
 
   state.planets = startingPlanets(state);
   state.bank.espionage = shuffle(state, buildDeck());
@@ -195,23 +209,116 @@ export function createInitialState(humans, seed, options = {}) {
     }
   }
 
-  // Earth bases: a random, different Earth slot per seat. The ship goes on
-  // the board and the slot's production is the starting hand (§3.2).
-  const earths = shuffle(state, COLONIES.earth.map((_, i) => i));
-  state.players.forEach((player, seat) => {
-    const slot = `colony:earth:${earths[seat]}`;
-    state.slots[slot] = seat;
-    moveFromBank(state, seat, earthProduction(earths[seat]));
-    addLog(state, { type: 'earth', seat, slot });
-  });
-
-  if (options.startResources) {
+  const devHands = () => {
+    if (!options.startResources) return;
     for (const player of state.players.filter((p) => !p.is_bot)) {
       for (const r of RESOURCE_IDS) player.resources[r] = options.startResources;
     }
+  };
+
+  if (options.chooseEarth) {
+    // Setup phase: players pick their Earth base in reverse order, Player 4
+    // first (chooseEarth moves); bots pick at random when it's their go, so
+    // any bots at the end of the order have already picked by the time
+    // anyone sees the game. Seat 0 is human, so setup always waits for a person.
+    // (Dev hands are set now, so the Earth payout lands on top of them.)
+    state.phase = 'setup';
+    devHands();
+    state.currentSeat = SEATS;
+    nextEarthPick(state);
+    return state;
   }
 
+  // No setup phase: a random, different Earth slot per seat.
+  const earths = shuffle(state, COLONIES.earth.map((_, i) => i));
+  state.players.forEach((_, seat) => landOnEarth(state, seat, `colony:earth:${earths[seat]}`));
+  devHands();
   return state;
+}
+
+// ---------------------------------------------------------------------------
+// Setup phase: choosing Earth bases (RULES.md §3.2: reverse order, P4 → P1)
+// ---------------------------------------------------------------------------
+
+// Put `seat`'s ship on an Earth slot and pay its production as the starting hand.
+function landOnEarth(state, seat, slot) {
+  state.slots[slot] = seat;
+  const gained = moveFromBank(state, seat, earthProduction(Number(slot.split(':')[2])));
+  countAcquired(state, seat, 'start', gained);
+  addLog(state, { type: 'earth', seat, slot, gained });
+}
+
+const freeEarthSlots = (state) =>
+  COLONIES.earth.map((_, i) => `colony:earth:${i}`).filter((slot) => state.slots[slot] === undefined);
+
+// Which Earth slots `seat` can pick right now. Same shape as colonyOptions
+// so the HUD's build mode can show them: { ok, reason?, slots: [{ slot,
+// planet, resource, gained, cost: {}, affordable: true }] }.
+export function earthOptions(state, seat) {
+  if (state.phase !== 'setup' || state.currentSeat !== seat) {
+    return { ok: false, reason: 'Not your pick', slots: [] };
+  }
+  return {
+    ok: true,
+    slots: freeEarthSlots(state).map((slot) => {
+      const i = Number(slot.split(':')[2]);
+      return { slot, planet: 'earth', resource: COLONIES.earth[i], gained: earthProduction(i), cost: {}, affordable: true };
+    }),
+  };
+}
+
+// move: { type: 'chooseEarth', slot: 'colony:earth:2' }.
+function chooseEarth(state, seat, move) {
+  if (!freeEarthSlots(state).includes(move.slot)) throw new IllegalMoveError('Pick a free Earth colony');
+  landOnEarth(state, seat, move.slot);
+  nextEarthPick(state);
+}
+
+// Hands the pick to the next seat down (P4 → P1); bots pick a random free
+// slot straight away. After Player 1 picks, play starts with Player 1.
+function nextEarthPick(state) {
+  state.currentSeat -= 1;
+  while (state.currentSeat >= 0 && state.players[state.currentSeat].is_bot) {
+    const free = freeEarthSlots(state);
+    landOnEarth(state, state.currentSeat, free[randomInt(state, free.length)]);
+    state.currentSeat -= 1;
+  }
+  if (state.currentSeat < 0) {
+    state.phase = 'play';
+    state.currentSeat = 0;
+    addLog(state, { type: 'setupDone' });
+  }
+}
+
+// The seat list: SEATS entries, each a human ({ id, name }) or undefined for a bot.
+// Player 1 is always human (§14.1).
+// - Default: humans in the order given, then bots (the tests rely on this).
+// - randomSeats (the server's games): a random human is Player 1, and
+//   everyone else (humans and bots) is shuffled into the remaining seats.
+// Uses its own generator seeded from the game seed, like nameBots, so it
+// doesn't change the deck shuffle or Earth bases.
+function seatOrder(humans, seed, randomSeats) {
+  const seats = Array.from({ length: SEATS }, (_, i) => humans[i]);
+  if (!randomSeats) return seats;
+  const gen = { rng: seed ^ 0x27d4eb2f };
+  const first = randomInt(gen, humans.length);
+  const rest = seats.filter((_, i) => i !== first);
+  return [humans[first], ...shuffle(gen, rest)];
+}
+
+// Bots get a random name from this list (house rule), never one a human at
+// the table is already using.
+export const BOT_NAMES = ['Jensen', 'Zuck', 'Elon', 'Dario', 'Sam Altman', 'Tim Cook'];
+
+// Shuffles the names with their own generator, seeded from the game seed, so
+// the same seed always gives the same names, and picking them doesn't change
+// the deck shuffle or Earth bases (which use state.rng).
+function nameBots(state, seed) {
+  const taken = new Set(state.players.filter((p) => !p.is_bot).map((p) => p.name.trim().toLowerCase()));
+  const names = shuffle({ rng: seed ^ 0x5bd1e995 }, BOT_NAMES.filter((n) => !taken.has(n.toLowerCase())));
+  state.players.filter((p) => p.is_bot).forEach((bot, i) => {
+    if (names[i]) bot.name = names[i]; // else keep "Bot N" (only if humans took every name)
+  });
 }
 
 // One entry of state.players. human is { id, name }, or undefined for a bot.
@@ -225,7 +332,35 @@ function createPlayer(seat, human) {
     espionage: [],
     discard: [],
     nukes: 0,
+    stats: { acquired: {}, used: {}, nukes: {} },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Stats for the game summary. Counted where they happen, so nothing has to
+// be rebuilt from the log. `??=` keeps games saved before stats existed working.
+// ---------------------------------------------------------------------------
+
+// Resource cards that came into `seat`'s hand. how: 'start' (Earth base),
+// 'collected', 'stolen', 'insider' (Insider Trading), or 'traded' (received
+// in a trade with the Bank or a player).
+function countAcquired(state, seat, how, amounts) {
+  addStat(state, seat, 'acquired', how, sumResources(amounts));
+}
+
+// Resource cards `seat` spent. what: 'colonies', 'research', 'buyEspionage',
+// 'activate' (espionage activation costs), or 'traded' (given away in a trade).
+// Paying the Bank always goes through payBank, which calls this; player
+// trades call it directly. Being stolen from doesn't count.
+function countUsed(state, seat, what, amounts) {
+  addStat(state, seat, 'used', what, sumResources(amounts));
+}
+
+// stats[group][key] += n, creating what's missing.
+function addStat(state, seat, group, key, n) {
+  if (!n) return;
+  const counts = ((state.players[seat].stats ??= {})[group] ??= {});
+  counts[key] = (counts[key] ?? 0) + n;
 }
 
 // All 44 cards as a flat list, e.g. [{ type: 'doubleAgents', roundGiven: null }, ...].
@@ -256,10 +391,19 @@ function startingPlanets(state) {
 // Checks first, then changes a COPY, so an illegal move can never leave the
 // real state half-updated.
 export function applyMove(state, playerId, move) {
-  if (state.phase !== 'play') throw new IllegalMoveError('The game is not in progress');
   const seat = seatOf(state, playerId);
   if (seat === -1) throw new IllegalMoveError('You are not in this game');
   if (typeof move !== 'object' || move === null) throw new IllegalMoveError('Move must be an object');
+  // Setup phase: the only move is picking your Earth base, on your turn.
+  if (state.phase === 'setup') {
+    if (move.type !== 'chooseEarth') throw new IllegalMoveError('Everyone picks a starting colony first');
+    if (state.currentSeat !== seat) throw new IllegalMoveError('It is not your pick');
+    const next = structuredClone(state);
+    chooseEarth(next, seat, move);
+    next.version += 1;
+    return next;
+  }
+  if (state.phase !== 'play') throw new IllegalMoveError('The game is not in progress');
   // The one move you make on someone else's turn: answering their trade offer.
   // The moves you make on someone else's turn: answering their trade offer,
   // and deciding whether to block their nuke (Friendship Station).
@@ -364,6 +508,7 @@ function launchNuke(state, seat, move) {
   }
   state.players[seat].nukes -= 1;
   state.bank.nukes += 1; // used either way: it hits, or it's blocked
+  addStat(state, seat, 'nukes', 'launched', 1);
   const attack = { seat, victim: target.owner, slot: target.slot };
   if (!target.canBlock) return nukeLands(state, attack);
   if (state.players[target.owner].is_bot) return nukeBlocked(state, attack);
@@ -377,8 +522,10 @@ function canBlockNuke(state, seat) {
   return hasResearch(state, seat, 'friendship') && state.players[seat].nukes > 0;
 }
 
+// Every hit comes through here (can't block, chose not to, or ran out of time).
 function nukeLands(state, { seat, victim, slot }) {
   delete state.slots[slot]; // the ship goes back to its owner
+  addStat(state, seat, 'nukes', 'landed', 1);
   addLog(state, { type: 'nuke', seat, victim, slot });
 }
 
@@ -435,11 +582,19 @@ function lockOf(state) {
 // ---------------------------------------------------------------------------
 // Bank: instant, 3:1 (2:1 with Optimized Shipping Lanes); checked by
 // bankTradeProblem in shared/trade.js, which the trade window also uses.
-// Players: resources only for now. The current player offers to one or more
-// human players; each accepts or rejects; the offerer picks one who accepted
-// to complete it, or cancels. While it's open (state.trade) the offerer's
-// other actions are locked. The server expires it after TRADE_SECONDS with
-// expireTrade.
+// Players: anything but Earth bases and bonus tokens (§12). The current
+// player offers to one or more human players; each accepts or rejects; the
+// offerer picks one who accepted to complete it, or cancels. While it's open
+// (state.trade) the offerer's other actions are locked. The server expires it
+// after TRADE_SECONDS with expireTrade.
+//
+// Each side of an offer is a "bundle": resources as flat keys, plus optional
+//   slots:     ['colony:mars:0', 'research:lunar']  colonies / research
+//   espionage: give side: card types you hand over, e.g. ['doubleAgents'];
+//              get side:  how many cards you want; whoever accepts picks which
+//   nukes:     how many
+// e.g. give { iron: 2, slots: ['colony:mars:0'] }, get { water: 1, espionage: 2 }.
+// Resource-only offers look exactly like they always did.
 
 export function bankRate(state, seat) {
   return hasResearch(state, seat, 'shipping') ? SHIPPING_TRADE_RATE : BANK_TRADE_RATE;
@@ -464,47 +619,69 @@ function tradeBank(state, seat, move) {
   const rate = bankRate(state, seat);
   const problem = bankTradeProblem({ give, get, rate, hand: state.players[seat].resources, bank: state.bank.resources });
   if (problem) throw new IllegalMoveError(problem);
-  payBank(state, seat, give);
+  payBank(state, seat, give, 'traded');
   for (const r of RESOURCE_IDS) {
     state.bank.resources[r] -= get[r];
     state.players[seat].resources[r] += get[r];
   }
+  countAcquired(state, seat, 'traded', get);
   addLog(state, { type: 'bankTrade', seat, give: nonZero(give), get: nonZero(get), rate });
 }
 
 // move: { type: 'offerTrade', to: [seats], give, get }. `give` is what you
-// hand over, `get` what you want back. One side may be empty (a gift).
+// hand over, `get` what you want back (bundles, see above). One side may be
+// empty (a gift). Asking for someone's colony or research means only they can
+// accept, so the offer must go to just them.
 function offerTrade(state, seat, move) {
-  const give = readResources(move.give, 'give');
-  const get = readResources(move.get, 'get');
-  if (!sumResources(give) && !sumResources(get)) throw new IllegalMoveError('Pick something to give or receive');
+  const give = readBundle(move.give, 'give', 'give');
+  const get = readBundle(move.get, 'get', 'get');
+  if (bundleEmpty(give) && bundleEmpty(get)) throw new IllegalMoveError('Pick something to give or receive');
   const both = RESOURCE_IDS.find((r) => give[r] > 0 && get[r] > 0);
   if (both) throw new IllegalMoveError(`You can't give and receive ${RESOURCES[both].label} in the same trade`);
-  const short = shortfall(state.players[seat].resources, give);
-  if (short) throw new IllegalMoveError(short);
+  const mine = holdsProblem(state, seat, give, 'give');
+  if (mine) throw new IllegalMoveError(mine);
   const partners = tradePartners(state, seat);
   const to = Array.isArray(move.to) ? [...new Set(move.to)] : [];
   if (!to.length) throw new IllegalMoveError('Pick at least one player to send the offer to');
   if (!to.every((s) => partners.includes(s))) throw new IllegalMoveError('You can only offer trades to other human players');
+  const owners = new Set((get.slots ?? []).map((slot) => state.slots[slot]));
+  if (owners.size > 1) throw new IllegalMoveError('Ask for colonies and research from one player at a time');
+  if (owners.size === 1) {
+    const [owner] = owners;
+    if (owner === undefined) throw new IllegalMoveError('Nobody owns that');
+    if (to.length !== 1 || to[0] !== owner) {
+      throw new IllegalMoveError(`Only ${state.players[owner]?.name ?? 'its owner'} can give you that: send the offer to just them`);
+    }
+    const theirs = slotProblem(state, owner, get.slots);
+    if (theirs) throw new IllegalMoveError(theirs);
+  }
+  const ships = shipProblem(state, seat, get, give);
+  if (ships) throw new IllegalMoveError(ships);
   state.tradeCount = (state.tradeCount ?? 0) + 1;
-  state.trade = { id: state.tradeCount, from: seat, to: to.sort(), give: nonZero(give), get: nonZero(get), responses: {} };
+  state.trade = { id: state.tradeCount, from: seat, to: to.sort(), give, get, responses: {} };
   // (`offeredTo`, not `to`: in the log, `to` means "only this player sees it".)
-  addLog(state, { type: 'tradeOffer', seat, offeredTo: state.trade.to, give: state.trade.give, get: state.trade.get });
+  addLog(state, { type: 'tradeOffer', seat, offeredTo: state.trade.to, give, get });
 }
 
 // Can `seat` accept the open offer? null if it wasn't sent to them (or they
-// already answered), else { canAccept, reason? }. They must hold what the
-// offerer asked for.
+// already answered), else { canAccept, reason?, pickCards?, cards? }. They
+// must hold what the offerer asked for and have ships for any colonies or
+// research they'd receive. pickCards: how many of their espionage cards they
+// must choose (get.espionage), and cards: the types they can choose from.
 function tradeResponseOptions(state, seat) {
   const trade = state.trade;
   if (!trade || !trade.to.includes(seat) || trade.responses[seat]) return null;
-  const short = shortfall(state.players[seat].resources, trade.get);
-  return short ? { canAccept: false, reason: short.replace(/^Need/, 'You need') } : { canAccept: true };
+  const pick = trade.get.espionage ?? 0;
+  const info = pick ? { pickCards: pick, cards: state.players[seat].espionage.map((c) => c.type) } : {};
+  const problem = holdsProblem(state, seat, trade.get, 'get') ?? shipProblem(state, seat, trade.give, trade.get);
+  return problem ? { canAccept: false, reason: problem.replace(/^Need/, 'You need'), ...info } : { canAccept: true, ...info };
 }
 
-// move: { type: 'respondTrade', accept: true | false }. Sent by a player the
-// offer went to, on the offerer's turn. One answer each. If everyone rejects,
-// the offer closes.
+// move: { type: 'respondTrade', accept: true | false, cards?: [types] }. Sent
+// by a player the offer went to, on the offerer's turn. One answer each. If
+// the offer asks for espionage cards, accepting names which of yours you'd
+// hand over (kept secret until the trade happens). If everyone rejects, the
+// offer closes.
 function respondTrade(state, seat, move) {
   const trade = state.trade;
   if (!trade || !trade.to.includes(seat)) throw new IllegalMoveError('There is no trade offer for you');
@@ -513,6 +690,13 @@ function respondTrade(state, seat, move) {
   if (move.accept) {
     const options = tradeResponseOptions(state, seat);
     if (!options.canAccept) throw new IllegalMoveError(options.reason);
+    if (options.pickCards) {
+      const cards = Array.isArray(move.cards) ? move.cards : [];
+      if (cards.length !== options.pickCards) throw new IllegalMoveError(`Pick ${options.pickCards} of your espionage cards to give`);
+      const missing = cardsProblem(state.players[seat], cards);
+      if (missing) throw new IllegalMoveError(missing);
+      (trade.chosen ??= {})[seat] = [...cards];
+    }
   }
   trade.responses[seat] = move.accept ? 'accept' : 'reject';
   addLog(state, { type: 'tradeResponse', seat, offerer: trade.from, accept: move.accept });
@@ -520,26 +704,130 @@ function respondTrade(state, seat, move) {
 }
 
 // move: { type: 'confirmTrade', with: seat }. The offerer completes the trade
-// with one player who accepted. Both hands are checked again.
+// with one player who accepted. Everything is checked again first.
 function confirmTrade(state, seat, move) {
   const trade = state.trade;
   if (!trade) throw new IllegalMoveError('You have no open trade offer');
   const partner = move.with;
   if (!Number.isInteger(partner) || trade.responses[partner] !== 'accept') throw new IllegalMoveError('That player has not accepted');
-  const mine = shortfall(state.players[seat].resources, trade.give);
+  // What the partner hands over: the offer's `get`, with the cards they picked.
+  const fromPartner = { ...trade.get, ...(trade.get.espionage ? { espionage: trade.chosen?.[partner] ?? [] } : {}) };
+  const mine = holdsProblem(state, seat, trade.give, 'give') ?? shipProblem(state, seat, trade.get, trade.give);
   if (mine) throw new IllegalMoveError(mine);
-  const theirs = shortfall(state.players[partner].resources, trade.get);
-  if (theirs) throw new IllegalMoveError(`${state.players[partner].name} no longer has enough`);
-  for (const [r, n] of Object.entries(trade.give)) {
-    state.players[seat].resources[r] -= n;
-    state.players[partner].resources[r] += n;
-  }
-  for (const [r, n] of Object.entries(trade.get)) {
-    state.players[partner].resources[r] -= n;
-    state.players[seat].resources[r] += n;
-  }
+  const theirs = holdsProblem(state, partner, fromPartner, 'give') ?? shipProblem(state, partner, trade.give, trade.get);
+  if (theirs) throw new IllegalMoveError(`${state.players[partner].name} can't complete it any more: ${theirs}`);
+  moveBundle(state, seat, partner, trade.give);
+  moveBundle(state, partner, seat, fromPartner);
+  countAcquired(state, partner, 'traded', trade.give);
+  countAcquired(state, seat, 'traded', trade.get);
+  countUsed(state, seat, 'traded', trade.give);
+  countUsed(state, partner, 'traded', trade.get);
   addLog(state, { type: 'trade', seat, with: partner, give: trade.give, get: trade.get });
+  // Which cards the partner handed over: only the two of them see that.
+  if (fromPartner.espionage?.length) {
+    for (const to of [seat, partner]) addLog(state, { type: 'tradeCards', seat: partner, with: seat, cards: fromPartner.espionage, to });
+  }
   delete state.trade;
+}
+
+// --- Trade bundles -----------------------------------------------------------
+
+// Validates a bundle from a player (see the Trading comment above).
+// side 'give': espionage is a list of card types; 'get': a count.
+// Returns it with zero/empty parts left out.
+function readBundle(value, name, side) {
+  const bundle = nonZero(readResources(value, name));
+  if (value.slots !== undefined) {
+    if (!Array.isArray(value.slots) || !value.slots.every((slot) => typeof slot === 'string')) throw new IllegalMoveError(`Bad ${name} colonies/research`);
+    const slots = [...new Set(value.slots)];
+    if (slots.some((slot) => !/^(colony|research):/.test(slot))) throw new IllegalMoveError('Only colonies and research can be traded (not bonus tokens)');
+    if (slots.some(isEarthBase)) throw new IllegalMoveError('Starting Earth bases can\'t be traded');
+    if (slots.length) bundle.slots = slots;
+  }
+  if (value.espionage !== undefined) {
+    if (side === 'give') {
+      if (!Array.isArray(value.espionage) || !value.espionage.every((t) => ESPIONAGE_DECK[t] !== undefined)) throw new IllegalMoveError('Bad espionage cards');
+      if (value.espionage.length) bundle.espionage = [...value.espionage];
+    } else {
+      if (!Number.isInteger(value.espionage) || value.espionage < 0) throw new IllegalMoveError('Bad number of espionage cards');
+      if (value.espionage) bundle.espionage = value.espionage;
+    }
+  }
+  if (value.nukes !== undefined) {
+    if (!Number.isInteger(value.nukes) || value.nukes < 0) throw new IllegalMoveError('Bad number of nukes');
+    if (value.nukes) bundle.nukes = value.nukes;
+  }
+  return bundle;
+}
+
+const bundleEmpty = (b) => !sumResources(b) && !b.slots?.length && !b.espionage && !b.nukes;
+const espionageCount = (b) => (Array.isArray(b.espionage) ? b.espionage.length : b.espionage ?? 0);
+
+// Does `seat` hold everything in `bundle`? null, or why not. side 'get' =
+// the bundle someone asked this player for (espionage is a count there).
+function holdsProblem(state, seat, bundle, side) {
+  const player = state.players[seat];
+  const short = shortfall(player.resources, bundle);
+  if (short) return short;
+  const slots = bundle.slots ? slotProblem(state, seat, bundle.slots) : null;
+  if (slots) return slots;
+  if ((bundle.nukes ?? 0) > player.nukes) return `Need ${bundle.nukes} nuke${bundle.nukes === 1 ? '' : 's'} (${side === 'give' ? 'you have' : 'they have'} ${player.nukes})`;
+  if (side === 'give' && bundle.espionage) return cardsProblem(player, bundle.espionage);
+  if (side === 'get' && espionageCount(bundle) > player.espionage.length) {
+    return `Need ${bundle.espionage} espionage card${bundle.espionage === 1 ? '' : 's'}`;
+  }
+  return null;
+}
+
+// null if `seat` owns every one of `slots`, else why not.
+function slotProblem(state, seat, slots) {
+  const notOwned = slots.find((slot) => state.slots[slot] !== seat);
+  return notOwned ? `${state.players[seat].name} doesn't own ${slotLabel(notOwned)}` : null;
+}
+
+// null if `player` holds these card types (repeats = that many copies).
+function cardsProblem(player, types) {
+  const held = {};
+  for (const card of player.espionage) held[card.type] = (held[card.type] ?? 0) + 1;
+  for (const type of types) {
+    if (!held[type]) return `No ${ESPIONAGE_CARDS[type]?.name ?? type} card to give`;
+    held[type] -= 1;
+  }
+  return null;
+}
+
+// Every colony/research you receive needs one of your ships; every one you
+// give away comes back. null if `seat` has enough ships, else why not.
+function shipProblem(state, seat, receiving, giving) {
+  const after = shipsLeft(state, seat) - (receiving.slots?.length ?? 0) + (giving.slots?.length ?? 0);
+  return after >= 0 ? null : 'Not enough ships left for the colonies/research received';
+}
+
+// Hands `bundle` from one seat to another. Checked first; this doesn't.
+// Traded espionage cards count as new: usable from next round (§12 house rule).
+function moveBundle(state, from, to, bundle) {
+  const giver = state.players[from];
+  const taker = state.players[to];
+  for (const r of RESOURCE_IDS) {
+    giver.resources[r] -= bundle[r] ?? 0;
+    taker.resources[r] += bundle[r] ?? 0;
+  }
+  for (const slot of bundle.slots ?? []) state.slots[slot] = to; // the giver's ship comes back
+  giver.nukes -= bundle.nukes ?? 0;
+  taker.nukes += bundle.nukes ?? 0;
+  for (const type of bundle.espionage ?? []) {
+    const i = giver.espionage.findIndex((card) => card.type === type);
+    const [card] = giver.espionage.splice(i, 1);
+    taker.espionage.push({ ...card, roundGiven: state.round });
+  }
+}
+
+// "Mars (Water) colony" / "Lunar Outpost", for reasons shown to players.
+function slotLabel(slot) {
+  const [kind, a, b] = slot.split(':');
+  if (kind === 'research') return researchInfo(a)?.name ?? a;
+  const resource = COLONIES[a]?.[Number(b)];
+  return `${a[0].toUpperCase()}${a.slice(1)}${resource ? ` (${RESOURCES[resource].label})` : ''} colony`;
 }
 
 function cancelTrade(state, seat) {
@@ -617,7 +905,9 @@ const ESPIONAGE_EFFECTS = {
       for (const r of RESOURCE_IDS) {
         if (amounts[r] > state.bank.resources[r]) throw new IllegalMoveError(`The Bank doesn't have ${amounts[r]} ${RESOURCES[r].label}`);
       }
-      return { took: moveFromBank(state, seat, amounts) };
+      const took = moveFromBank(state, seat, amounts);
+      countAcquired(state, seat, 'insider', took);
+      return { took };
     },
   },
 
@@ -640,6 +930,7 @@ const ESPIONAGE_EFFECTS = {
         if (!resource) continue;
         state.players[victim].resources[resource] -= 1;
         state.players[seat].resources[resource] += 1;
+        countAcquired(state, seat, 'stolen', { [resource]: 1 });
         from.push(victim);
         // Only the thief and the victim learn which resource it was.
         for (const to of [seat, victim]) addLog(state, { type: 'stoleResource', seat, victim, resource, to });
@@ -710,7 +1001,7 @@ const ESPIONAGE_EFFECTS = {
     },
     apply: (state, seat, { slot }, options) => {
       if (!options.slots.includes(slot)) throw new IllegalMoveError('Pick a free colony on a planet another player has colonized');
-      payBank(state, seat, COLONY_BASE_COST);
+      payBank(state, seat, COLONY_BASE_COST, 'colonies');
       state.slots[slot] = seat;
       return { slot, buildPaid: { ...COLONY_BASE_COST } };
     },
@@ -758,14 +1049,13 @@ function activateEspionage(state, seat, move) {
   const player = state.players[seat];
   const [card] = player.espionage.splice(move.index, 1);
   const paid = activationCost(state, seat, card.type);
-  payBank(state, seat, paid);
+  payBank(state, seat, paid, 'activate');
   // Log first so the public "activated" line comes before any private
   // "you stole …" lines the effect adds; the effect's details are merged in after.
   const entry = { round: state.round, type: 'activate', seat, card: card.type, paid };
   state.log.push(entry);
   Object.assign(entry, ESPIONAGE_EFFECTS[card.type].apply(state, seat, move, check));
   player.discard.push({ ...card, roundUsed: state.round });
-  checkWin(state, seat);
 }
 
 // Can `seat` buy an espionage card right now?
@@ -806,7 +1096,7 @@ function buyEspionage(state, seat, move) {
     if (short) throw new IllegalMoveError(short);
     paid = Object.fromEntries(Object.entries(amounts).filter(([, n]) => n > 0));
   }
-  payBank(state, seat, paid);
+  payBank(state, seat, paid, 'buyEspionage');
   addLog(state, { type: 'buyEspionage', seat, paid });
   // Superspy Academy: take the top 2 and wait for keepEspionage (needs 2 in the deck).
   if (hasResearch(state, seat, 'superspy') && state.bank.espionage.length >= 2) {
@@ -938,10 +1228,9 @@ function buildColony(state, seat, { slot }) {
   const option = slots.find((s) => s.slot === slot);
   if (!option) throw new IllegalMoveError('Pick a free colony');
   if (!option.affordable) throw new IllegalMoveError(option.reason);
-  payBank(state, seat, option.cost);
+  payBank(state, seat, option.cost, 'colonies');
   state.slots[slot] = seat;
   addLog(state, { type: 'buildColony', seat, slot, from: option.from, distance: option.distance, paid: option.cost });
-  checkWin(state, seat);
 }
 
 // ---------------------------------------------------------------------------
@@ -1029,10 +1318,9 @@ function buyResearch(state, seat, { id }) {
   const option = slots.find((s) => s.id === id);
   if (!option) throw new IllegalMoveError('Pick a research nobody owns');
   if (!option.affordable) throw new IllegalMoveError(option.reason);
-  payBank(state, seat, option.cost);
+  payBank(state, seat, option.cost, 'research');
   state.slots[option.slot] = seat;
   addLog(state, { type: 'buyResearch', seat, research: id, paid: option.cost });
-  checkWin(state, seat);
 }
 
 // ---------------------------------------------------------------------------
@@ -1090,7 +1378,9 @@ function randomResourceIn(state, hand) {
 }
 
 // Pay `amounts` from a player's hand into the Bank. Check first; this doesn't.
-function payBank(state, seat, amounts) {
+// `what` says what it paid for, for the Resources Used stat (countUsed).
+function payBank(state, seat, amounts, what) {
+  countUsed(state, seat, what, amounts);
   const hand = state.players[seat].resources;
   for (const [r, n] of Object.entries(amounts)) {
     hand[r] -= n;
@@ -1187,6 +1477,9 @@ function settleBonuses(state) {
 }
 
 // RULES.md §4: you win the moment your 10th ship is on the board.
+// Called once per move, from settleBonuses (via afterMove), after the move's
+// monopoly and bonus-token changes are settled and logged, so "X wins!" is
+// always the last line of the move that won it.
 function checkWin(state, seat) {
   if (state.winner === null && vpOf(state, seat) >= WIN_VP) {
     state.winner = seat;
@@ -1223,7 +1516,9 @@ function runBots(state) {
 // If the bank runs short, the player gets what's left of that resource, or
 // nothing if it's empty (house rule, RULES.md §11). Returns what was actually given, for the log.
 function collectResources(state, seat) {
-  return moveFromBank(state, seat, productionOf(state, seat));
+  const gained = moveFromBank(state, seat, productionOf(state, seat));
+  countAcquired(state, seat, 'collected', gained);
+  return gained;
 }
 
 // Moves up to `amounts` of each resource from the bank to a player.
@@ -1340,6 +1635,26 @@ function blockWhileLocked(state, actions) {
   return Object.fromEntries(Object.entries(actions).map(([k, a]) => [k, { ...a, ok: false, reason: lock.reason }]));
 }
 
+// The open offer as `you` see it: which espionage cards each accepter picked
+// stays secret, except your own pick (yourCards).
+function tradeView(trade, you) {
+  if (!trade) return trade;
+  const { chosen, ...shown } = trade;
+  return chosen?.[you] ? { ...shown, yourCards: chosen[you] } : shown;
+}
+
+// During setup every normal action is off, in the same shape the HUD expects.
+function setupActions() {
+  const no = { ok: false, reason: 'Everyone picks a starting colony first' };
+  return {
+    buyEspionage: { ...no, priceOk: false, yeti: false },
+    buildColony: { ...no, slots: [] },
+    buyResearch: { ...no, slots: [] },
+    trade: { ...no, rate: BANK_TRADE_RATE, partners: [] },
+    launchNuke: { ...no, slots: [] },
+  };
+}
+
 export function getPlayerView(state, playerId) {
   const you = seatOf(state, playerId);
   const { rng, bank, ...rest } = structuredClone(state);
@@ -1374,18 +1689,23 @@ export function getPlayerView(state, playerId) {
       : null,
     // Which of the player bar's buttons you can use right now, and why not.
     actions: you === -1 ? {} : {
-      ...blockWhileLocked(state, {
+      // (Not worked out during setup: you have no colonies to route from yet.)
+      ...(state.phase === 'setup' ? setupActions() : blockWhileLocked(state, {
         buyEspionage: canBuyEspionage(state, you),
         buildColony: colonyOptions(state, you),
         buyResearch: researchOptions(state, you),
         trade: canTrade(state, you),
         launchNuke: nukeOptions(state, you),
-      }),
+      })),
+      // Setup phase: the Earth slots you can pick (only on your pick).
+      chooseEarth: earthOptions(state, you),
       // Only for a player an open offer was sent to.
       respondTrade: tradeResponseOptions(state, you),
       // Only for the player whose slot a nuke is heading for.
       defendNuke: state.nukeAttack?.victim === you ? { canBlock: canBlockNuke(state, you) } : null,
     },
     log: rest.log.filter((entry) => entry.to === undefined || entry.to === you),
+    // Which espionage cards each accepter picked stays secret (yours only).
+    trade: tradeView(rest.trade, you),
   };
 }

@@ -78,15 +78,19 @@ playable end to end before adding the actions, cards and bots one at a time.
 
 ## 3. Setup phase
 - [ ] Seating
-  - [ ] Host picks Player 1 (the outer-space rule is for humans to decide) or pick at random
-  - [ ] Fill empty seats up to 4 with bots; Player 1 is always human (§14.1)
-  - [ ] Assign colours and board corners (P1 upper right, P2 upper left, P3 lower left,
-        P4 lower right)
-- [ ] Choosing Earth locations, in reverse order: P4, P3, P2, P1 (§3.2)
-  - [ ] Move: `chooseEarth(location)`, only if it's your pick and the spot is free
-  - [ ] Bots pick at random
-  - [ ] Place a ship on the Earth slot, give the starting hand (5 resources from the bank)
-- [ ] Each player gets 1 unactivated Secret Nuclear Facilities card from the deck
+  - [x] Random turn order: a random human is Player 1, everyone else shuffled (`randomSeats`)
+  - [ ] Host picks Player 1 instead (optional)
+  - [x] Fill empty seats up to 4 with bots; Player 1 is always human (§14.1)
+  - [x] Bots get random names (Jensen, Zuck, Elon, Dario, Sam Altman, Tim Cook)
+  - [x] Assign colours by seat
+  - [ ] Board corners (P1 upper right, P2 upper left, P3 lower left, P4 lower right)
+- [x] Choosing Earth locations, in reverse order: P4, P3, P2, P1 (§3.2)
+  - [x] Move: `chooseEarth(slot)`, only in setup, on your pick, and the spot is free
+  - [x] Bots pick at random
+  - [x] Place a ship on the Earth slot, give the starting hand (5 resources from the bank)
+  - [x] HUD: player bar is a "Pick a starting colony" message until you've picked;
+        Earth slots glow, click one → Colonize; your hand is dealt from the Bank
+- [x] Each player gets 1 unactivated Secret Nuclear Facilities card from the deck
 - [ ] Placing the planets (§3.3)
   - [ ] Option A: new-player layout (fixed positions)
   - [ ] Option B: draft, where players take turns choosing a planet and its peg
@@ -152,14 +156,16 @@ playable end to end before adding the actions, cards and bots one at a time.
   - [x] Defender's International Friendship Station can block it (both nukes to the Bank; optional)
   - [x] Undo monopolies; re-check bonus tokens (the target may lose Farthest Out / Universities)
 - [x] Trade with the bank: groups of 3 of one resource → 1 of any other each (§11)
-- [ ] Trade with players (§12)
+- [x] Trade with players (§12)
   - [x] Only the current player can start a trade
-  - [ ] Offer: any mix of resources, espionage cards, nukes, colonies, research,
+  - [x] Offer: any mix of resources, espionage cards, nukes, colonies, research,
         on either side. Not Earth bases or bonus tokens
+  - [x] Asking for a player's colony/research sends the offer to just them
+  - [x] Espionage cards asked for: the accepter picks which (secret); traded cards usable next round
   - [x] Players it was sent to accept / reject; the offerer picks one who accepted, or cancels; expires after 30 s (server timer, survives restarts)
   - [x] Both sides must still own what they offered when it's accepted
-  - [ ] Transfer items; colony/research ships swap colours on the board
-  - [ ] Re-check monopolies, bonus tokens and win after the trade (automatic after every move; check once trading colonies exists)
+  - [x] Transfer items; colony/research ships swap colours on the board; ships checked
+  - [x] Re-check monopolies, bonus tokens and win after the trade
   - [x] Trading with bots: not allowed
 
 ---
@@ -189,7 +195,7 @@ playable end to end before adding the actions, cards and bots one at a time.
   - [x] Executive Privilege: activate espionage cards the turn you get them
   - [x] Ganymede Station: espionage activation costs 1 Iron less (min 0)
   - [x] Optimized Shipping Lanes: Bank trades at 2:1
-- [ ] Research ownership changes (nuked, traded) switch powers on/off correctly (nuked: done, derived from slots; traded: later)
+- [x] Research ownership changes (nuked, traded) switch powers on/off correctly (derived from slots)
 
 ---
 

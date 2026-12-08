@@ -114,7 +114,12 @@ function render() {
   const { code, players, hostId, you, game } = view;
   if (game) {
     renderBoardState(game);
-    renderHud(game, { sendMove });
+    renderHud(game, {
+      sendMove,
+      // For the game over screen: only the host can deal a new game.
+      host: { isYou: hostId === you, name: players.find((p) => p.id === hostId)?.name ?? 'the host' },
+      playAgain: () => socket.emit('start_game', {}, (res) => res.ok || showError(res.error)),
+    });
   }
 
   $('room-code').textContent = code;

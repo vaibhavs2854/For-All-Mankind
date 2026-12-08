@@ -8,6 +8,8 @@ import { ORBITS, COLONIES, RESEARCH } from '../shared/board-data.js';
 
 import {
   createInitialState,
+  earthOptions,
+  BOT_NAMES,
   applyMove,
   getPlayerView,
   productionOf,
@@ -111,6 +113,41 @@ describe('createInitialState', () => {
     assert.equal(createInitialState([HUMANS[0]], SEED).players.filter((p) => p.is_bot).length, 3);
     const four = [1, 2, 3, 4].map((n) => ({ id: `p${n}`, name: `P${n}` }));
     assert.equal(createInitialState(four, SEED).players.filter((p) => p.is_bot).length, 0);
+  });
+
+  test('bots get different names from BOT_NAMES, never a human\'s name', () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const bots = createInitialState([{ id: 'p1', name: 'elon' }], seed).players.filter((p) => p.is_bot);
+      const names = bots.map((p) => p.name);
+      assert.equal(new Set(names).size, 3);
+      for (const n of names) assert.ok(BOT_NAMES.includes(n) && n !== 'Elon', n);
+    }
+    // Different seeds pick different names (not always the first in the list).
+    const firstBot = (seed) => createInitialState([HUMANS[0]], seed).players[1].name;
+    assert.ok(new Set([1, 2, 3, 4, 5, 6, 7, 8].map(firstBot)).size > 1);
+  });
+
+  test('randomSeats shuffles the turn order, with a human always first', () => {
+    const three = [1, 2, 3].map((n) => ({ id: `p${n}`, name: `P${n}` }));
+    const orders = new Set();
+    const firsts = new Set();
+    for (let seed = 1; seed <= 60; seed++) {
+      const state = createInitialState(three, seed, { randomSeats: true });
+      const ids = state.players.map((p) => p.id);
+      assert.equal(state.players[0].is_bot, false);
+      assert.equal(state.currentSeat, 0);
+      // Everyone is seated exactly once; the bot's id matches its seat.
+      assert.deepEqual(ids.filter((id) => id.startsWith('p')).sort(), ['p1', 'p2', 'p3']);
+      const botSeat = state.players.findIndex((p) => p.is_bot);
+      assert.equal(ids[botSeat], `bot${botSeat}`);
+      orders.add(ids.map((id) => (id.startsWith('bot') ? 'bot' : id)).join());
+      firsts.add(ids[0]);
+    }
+    assert.equal(firsts.size, 3); // each human gets to go first sometimes
+    assert.ok(orders.size > 6); // and the rest of the order varies
+    // Same seed, same order.
+    assert.deepEqual(createInitialState(three, 7, { randomSeats: true }).players,
+      createInitialState(three, 7, { randomSeats: true }).players);
   });
 
   test('rejects 0 humans, 5 humans, and duplicate ids', () => {
@@ -1716,5 +1753,414 @@ describe('monopolies', () => {
     state.slots['colony:mars:0'] = 1;
     state.slots['colony:mars:1'] = 1;
     assert.deepEqual(getPlayerView(state, 'p1').monopolies, { mars: 1 });
+  });
+});
+
+describe('setup phase: choosing Earth bases (chooseEarth option)', () => {
+  // Alice (seat 0), Bob (seat 1), then two bots. Picks go P4 → P1 (§3.2), so
+  // the bots in seats 3 and 2 pick straight away and Bob is first to choose.
+  const setupGame = () => createInitialState(HUMANS, SEED, { chooseEarth: true });
+  const earthOf = (state, seat) => Object.keys(state.slots).find((s) => s.startsWith('colony:earth:') && state.slots[s] === seat);
+  const handSize = (p) => Object.values(p.resources).reduce((a, b) => a + b);
+
+  test('starts in setup; the bots at the end of the order have picked; the last human picks next', () => {
+    const state = setupGame();
+    assert.equal(state.phase, 'setup');
+    assert.equal(state.currentSeat, 1); // Bob
+    assert.ok(earthOf(state, 3) && earthOf(state, 2));
+    assert.equal(earthOf(state, 1), undefined);
+    assert.equal(earthOf(state, 0), undefined);
+    assert.deepEqual(state.players.map(handSize), [0, 0, 5, 5]);
+    assert.equal(earthOptions(state, 1).slots.length, 2);
+    assert.equal(earthOptions(state, 0).ok, false);
+  });
+
+  test('only chooseEarth, only on your pick, only a free Earth slot', () => {
+    const state = setupGame();
+    const free = earthOptions(state, 1).slots.map((o) => o.slot);
+    const taken = earthOf(state, 3);
+    assert.throws(() => applyMove(state, 'p2', { type: 'endTurn' }), /starting colony/);
+    assert.throws(() => applyMove(state, 'p1', { type: 'chooseEarth', slot: free[0] }), /not your pick/);
+    assert.throws(() => applyMove(state, 'p2', { type: 'chooseEarth', slot: 'colony:mars:0' }), /free Earth/);
+    assert.throws(() => applyMove(state, 'p2', { type: 'chooseEarth', slot: taken }), /free Earth/);
+    const next = applyMove(state, 'p2', { type: 'chooseEarth', slot: free[0] });
+    assert.throws(() => applyMove(next, 'p1', { type: 'chooseEarth', slot: free[0] }), /free Earth/);
+  });
+
+  test('picking pays the starting hand; after Player 1 picks, play starts with Player 1', () => {
+    let state = setupGame();
+    const [bobSlot, aliceSlot] = earthOptions(state, 1).slots.map((o) => o.slot);
+    state = applyMove(state, 'p2', { type: 'chooseEarth', slot: bobSlot });
+    assert.equal(earthOf(state, 1), bobSlot);
+    // 1 of each, plus a 2nd of the slot's specialty.
+    const specialty = COLONIES.earth[Number(bobSlot.split(':')[2])];
+    for (const r of ['iron', 'water', 'oxygen', 'fuel']) assert.equal(state.players[1].resources[r], r === specialty ? 2 : 1);
+    assert.equal(state.phase, 'setup');
+    assert.equal(state.currentSeat, 0);
+
+    state = applyMove(state, 'p1', { type: 'chooseEarth', slot: aliceSlot });
+    assert.equal(state.phase, 'play');
+    assert.equal(state.currentSeat, 0);
+    assert.equal(state.round, 1);
+    assert.equal(new Set([0, 1, 2, 3].map((seat) => earthOf(state, seat))).size, 4);
+    assert.equal(state.log.at(-1).type, 'setupDone');
+    for (const seat of [0, 1, 2, 3]) assert.equal(vpOf(state, seat), 1);
+  });
+
+  test('a bot sitting between humans picks before the next human', () => {
+    // Find a shuffled seating of 3 humans + 1 bot with the bot in seat 1.
+    const three = [1, 2, 3].map((n) => ({ id: `p${n}`, name: `P${n}` }));
+    let state;
+    for (let seed = 1; !state?.players[1].is_bot; seed++) state = createInitialState(three, seed, { chooseEarth: true, randomSeats: true });
+    assert.equal(state.currentSeat, 3); // a human in seat 3 picks first
+    state = applyMove(state, state.players[3].id, { type: 'chooseEarth', slot: earthOptions(state, 3).slots[0].slot });
+    assert.equal(state.currentSeat, 2);
+    state = applyMove(state, state.players[2].id, { type: 'chooseEarth', slot: earthOptions(state, 2).slots[0].slot });
+    assert.equal(state.currentSeat, 0); // the bot in seat 1 already picked
+    assert.ok(earthOf(state, 1));
+    assert.equal(state.phase, 'setup');
+  });
+
+  test('the view has chooseEarth for the picker and every other action off', () => {
+    const view = getPlayerView(setupGame(), 'p2');
+    assert.equal(view.actions.chooseEarth.ok, true);
+    for (const key of ['buildColony', 'buyResearch', 'buyEspionage', 'trade', 'launchNuke']) {
+      assert.equal(view.actions[key].ok, false, key);
+    }
+    assert.equal(getPlayerView(setupGame(), 'p1').actions.chooseEarth.ok, false);
+  });
+});
+
+describe('game stats', () => {
+  const acquired = (state, seat) => state.players[seat].stats.acquired;
+  const total = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
+  // Gives seat 0 `n` of every resource (taken from the Bank, so totals still add up).
+  function richHand(state, n = 6) {
+    const me = state.players[0];
+    for (const r of RESOURCE_IDS) {
+      state.bank.resources[r] -= n - me.resources[r];
+      me.resources[r] = n;
+    }
+    return state;
+  }
+
+  describe('resources acquired', () => {
+    test('the Earth starting hand counts as 5', () => {
+      const state = newGame();
+      for (const seat of [0, 1, 2, 3]) assert.deepEqual(acquired(state, seat), { start: 5 });
+    });
+
+    test('collection adds what was actually paid out (bots too)', () => {
+      const state = playRound(newGame());
+      for (const seat of [0, 1, 2, 3]) {
+        const paid = state.log.filter((e) => e.type === 'collect' && e.seat === seat)
+          .reduce((sum, e) => sum + total(e.gained), 0);
+        assert.ok(paid > 0);
+        assert.equal(acquired(state, seat).collected, paid);
+      }
+    });
+
+    test('Insider Trading and Misplaced Shipments', () => {
+      const withCard = (type) => {
+        const state = richHand(playRound(newGame()));
+        state.players[0].espionage = [{ type, roundGiven: 1 }];
+        return state;
+      };
+      const insider = applyMove(withCard('insiderTrading'), 'p1', { type: 'activateEspionage', index: 0, take: { fuel: 3 } });
+      assert.equal(acquired(insider, 0).insider, 3);
+      const steal = applyMove(withCard('misplacedShipments'), 'p1', { type: 'activateEspionage', index: 0 });
+      assert.equal(acquired(steal, 0).stolen, steal.log.find((e) => e.type === 'activate').from.length);
+    });
+
+    test('trades count what you received: Bank trades and both sides of a player trade', () => {
+      const bank = applyMove(richHand(newGame()), 'p1', { type: 'tradeBank', give: { iron: 3 }, get: { water: 1 } });
+      assert.equal(acquired(bank, 0).traded, 1);
+
+      let state = richHand(newGame());
+      for (const r of RESOURCE_IDS) { state.bank.resources[r] -= 4 - state.players[1].resources[r]; state.players[1].resources[r] = 4; }
+      state = applyMove(state, 'p1', { type: 'offerTrade', to: [1], give: { iron: 2 }, get: { water: 1, fuel: 1 } });
+      state = applyMove(state, 'p2', { type: 'respondTrade', accept: true });
+      state = applyMove(state, 'p1', { type: 'confirmTrade', with: 1 });
+      assert.equal(acquired(state, 0).traded, 2); // got 1 Water + 1 Fuel
+      assert.equal(acquired(state, 1).traded, 2); // got 2 Iron
+    });
+
+    test('dev starting hands do not count; old saves without stats still work', () => {
+      const dev = createInitialState(HUMANS, SEED, { startResources: 100 });
+      assert.deepEqual(acquired(dev, 0), { start: 5 });
+      const old = newGame();
+      for (const p of old.players) delete p.stats;
+      const after = playRound(old);
+      assert.ok(acquired(after, 0).collected > 0);
+    });
+  });
+});
+
+describe('game stats: resources used', () => {
+  const used = (state, seat) => state.players[seat].stats.used;
+  const total = (counts) => Object.values(counts ?? {}).reduce((a, b) => a + b, 0);
+  function richHand(state, seat = 0, n = 20) {
+    const me = state.players[seat];
+    for (const r of RESOURCE_IDS) {
+      state.bank.resources[r] -= n - me.resources[r];
+      me.resources[r] = n;
+    }
+    return state;
+  }
+
+  test('nothing used at the start', () => {
+    assert.deepEqual(used(newGame(), 0), {});
+  });
+
+  test('colonies and research count what was actually paid (after discounts)', () => {
+    let state = richHand(newGame());
+    const colony = colonyOptions(state, 0).slots.find((o) => o.affordable);
+    state = applyMove(state, 'p1', { type: 'buildColony', slot: colony.slot });
+    assert.equal(used(state, 0).colonies, total(colony.cost));
+    const research = researchOptions(state, 0).slots.find((o) => o.affordable);
+    state = applyMove(state, 'p1', { type: 'buyResearch', id: research.id });
+    assert.equal(used(state, 0).research, total(research.cost));
+  });
+
+  test('buying and activating espionage', () => {
+    let state = richHand(newGame());
+    state = applyMove(state, 'p1', { type: 'buyEspionage' });
+    assert.equal(used(state, 0).buyEspionage, 3);
+    state = richHand(playRound(newGame()), 0, 6); // leaves the Bank enough for Insider Trading
+    state.players[0].espionage = [{ type: 'insiderTrading', roundGiven: 1 }];
+    state = applyMove(state, 'p1', { type: 'activateEspionage', index: 0, take: { fuel: 3 } });
+    assert.equal(used(state, 0).activate, total(state.log.find((e) => e.type === 'activate').paid));
+  });
+
+  test('trades count what you gave: Bank trades and both sides of a player trade', () => {
+    const bank = applyMove(richHand(newGame()), 'p1', { type: 'tradeBank', give: { iron: 3 }, get: { water: 1 } });
+    assert.equal(used(bank, 0).traded, 3);
+
+    let state = richHand(richHand(newGame()), 1);
+    state = applyMove(state, 'p1', { type: 'offerTrade', to: [1], give: { iron: 2 }, get: { water: 1, fuel: 1 } });
+    state = applyMove(state, 'p2', { type: 'respondTrade', accept: true });
+    state = applyMove(state, 'p1', { type: 'confirmTrade', with: 1 });
+    assert.equal(used(state, 0).traded, 2); // gave 2 Iron
+    assert.equal(used(state, 1).traded, 2); // gave 1 Water + 1 Fuel
+  });
+
+  test('being stolen from does not count as used', () => {
+    let state = richHand(playRound(newGame()));
+    state.players[0].espionage = [{ type: 'misplacedShipments', roundGiven: 1 }];
+    state = applyMove(state, 'p1', { type: 'activateEspionage', index: 0 });
+    for (const seat of [1, 2, 3]) assert.equal(total(used(state, seat)), 0);
+  });
+});
+
+describe('game stats: nukes', () => {
+  // Seat 0 has `n` nukes; Bob (seat 1) owns Mars 0 and Mars 1.
+  // defended: Bob also has Friendship Station and a nuke to block with.
+  function setup({ n = 1, defended = false } = {}) {
+    const state = newGame();
+    state.bank.nukes -= n;
+    state.players[0].nukes = n;
+    state.slots['colony:mars:0'] = 1;
+    state.slots['colony:mars:1'] = 1;
+    if (defended) {
+      state.slots['research:friendship'] = 1;
+      state.bank.nukes -= 1;
+      state.players[1].nukes = 1;
+    }
+    return state;
+  }
+  const nuke = (slot) => ({ type: 'launchNuke', slot });
+  const nukes = (state, seat) => state.players[seat].stats.nukes;
+
+  test('none at the start', () => {
+    assert.deepEqual(nukes(newGame(), 0), {});
+  });
+
+  test('a hit counts as launched and landed', () => {
+    const after = applyMove(setup(), 'p1', nuke('colony:mars:0'));
+    assert.deepEqual(nukes(after, 0), { launched: 1, landed: 1 });
+  });
+
+  test('a blocked nuke counts as launched only; the blocker\'s nuke is not "used"', () => {
+    let state = applyMove(setup({ defended: true }), 'p1', nuke('colony:mars:0'));
+    assert.deepEqual(nukes(state, 0), { launched: 1 }, 'launched as soon as it flies');
+    state = applyMove(state, 'p2', { type: 'defendNuke', block: true });
+    assert.deepEqual(nukes(state, 0), { launched: 1 });
+    assert.deepEqual(nukes(state, 1), {});
+  });
+
+  test('letting it hit, or running out of time, counts as landed', () => {
+    const letHit = applyMove(applyMove(setup({ defended: true }), 'p1', nuke('colony:mars:0')), 'p2', { type: 'defendNuke', block: false });
+    assert.deepEqual(nukes(letHit, 0), { launched: 1, landed: 1 });
+    const waiting = applyMove(setup({ defended: true }), 'p1', nuke('colony:mars:0'));
+    const expired = expireNukeDefense(waiting, waiting.nukeAttack.id);
+    assert.deepEqual(nukes(expired, 0), { launched: 1, landed: 1 });
+  });
+
+  test('adds up over several launches', () => {
+    let state = applyMove(setup({ n: 2 }), 'p1', nuke('colony:mars:0'));
+    state = applyMove(state, 'p1', nuke('colony:mars:1'));
+    assert.deepEqual(nukes(state, 0), { launched: 2, landed: 2 });
+  });
+});
+
+describe('winning: log order', () => {
+  test('a winning colony that completes a monopoly logs the monopoly first, then the win', () => {
+    const state = newGame();
+    const me = state.players[0];
+    for (const r of RESOURCE_IDS) { state.bank.resources[r] -= 20 - me.resources[r]; me.resources[r] = 20; }
+    state.slots['colony:mars:0'] = 0;
+    for (let i = 0; i < 7; i++) state.slots[`fake:${i}`] = 0; // filler ships: Earth + Mars 0 + 7 = 9 VP
+    assert.equal(vpOf(state, 0), 9);
+    const after = applyMove(state, 'p1', { type: 'buildColony', slot: 'colony:mars:1' });
+    assert.equal(after.winner, 0);
+    const types = after.log.map((e) => e.type);
+    assert.equal(types.at(-1), 'win');
+    assert.ok(types.lastIndexOf('monopoly') < types.lastIndexOf('win'));
+  });
+});
+
+describe('trading colonies, research, espionage cards and nukes', () => {
+  // Alice (0), Bob (1), Cy (2), a bot (3). Round 2, Alice to move.
+  // Alice: Mars 0 + Lunar Outpost, 1 nuke, a Double Agents card.
+  // Bob: Jupiter 0 + Optimized Shipping Lanes, 2 nukes, Insider Trading + Hack the Planet cards.
+  // Everyone human has 4 of each resource.
+  const THREE = [{ id: 'p1', name: 'Alice' }, { id: 'p2', name: 'Bob' }, { id: 'p3', name: 'Cy' }];
+  function setup() {
+    let state = createInitialState(THREE, SEED);
+    for (const id of ['p1', 'p2', 'p3']) state = applyMove(state, id, endTurn); // to round 2
+    for (const seat of [0, 1, 2]) {
+      for (const r of RESOURCE_IDS) {
+        state.bank.resources[r] -= 4 - state.players[seat].resources[r];
+        state.players[seat].resources[r] = 4;
+      }
+    }
+    Object.assign(state.slots, { 'colony:mars:0': 0, 'research:lunar': 0, 'colony:jupiter:0': 1, 'research:shipping': 1 });
+    state.bank.nukes -= 3;
+    state.players[0].nukes = 1;
+    state.players[1].nukes = 2;
+    state.players[0].espionage = [{ type: 'doubleAgents', roundGiven: 1 }];
+    state.players[1].espionage = [{ type: 'insiderTrading', roundGiven: 1 }, { type: 'hackThePlanet', roundGiven: 1 }];
+    return state;
+  }
+  const offer = (to, give, get) => ({ type: 'offerTrade', to, give, get });
+  // Ships on colonies/research (bonus tokens left out: the trade's settling
+  // may hand one out, since setup() places ships directly).
+  const ships = (state, seat) => Object.entries(state.slots).filter(([slot, owner]) => owner === seat && !slot.startsWith('bonus:')).length;
+  const accept = (extra = {}) => ({ type: 'respondTrade', accept: true, ...extra });
+  const confirm = (seat) => ({ type: 'confirmTrade', with: seat });
+  // Offer → Bob accepts → Alice confirms.
+  function trade(state, give, get, acceptExtra) {
+    state = applyMove(state, 'p1', offer([1], give, get));
+    state = applyMove(state, 'p2', accept(acceptExtra));
+    return applyMove(state, 'p1', confirm(1));
+  }
+
+  test('setup sanity', () => {
+    const state = setup();
+    assert.equal(state.round, 2);
+    assert.equal(state.currentSeat, 0);
+  });
+
+  test('a colony and a research change hands with their VP and powers', () => {
+    const before = setup();
+    const after = trade(before, { slots: ['colony:mars:0'] }, { slots: ['research:shipping'] });
+    assert.equal(after.slots['colony:mars:0'], 1);
+    assert.equal(after.slots['research:shipping'], 0);
+    assert.equal(ships(after, 0), ships(before, 0)); // one out, one in
+    assert.ok(hasResearch(after, 0, 'shipping'));
+    assert.equal(canTrade(after, 0).rate, 2); // Optimized Shipping Lanes is Alice's now
+    assert.ok(!hasResearch(after, 1, 'shipping'));
+    assert.equal(after.log.find((e) => e.type === 'trade').give.slots[0], 'colony:mars:0');
+  });
+
+  test('a one-way gift of a colony moves 1 VP', () => {
+    const before = setup();
+    const after = trade(before, { slots: ['colony:mars:0'] }, {});
+    assert.equal(ships(after, 0), ships(before, 0) - 1);
+    assert.equal(ships(after, 1), ships(before, 1) + 1);
+  });
+
+  test('never your Earth base, bonus tokens, or something you don\'t own', () => {
+    const state = setup();
+    const earth = Object.keys(state.slots).find((s) => s.startsWith('colony:earth:') && state.slots[s] === 0);
+    assert.throws(() => applyMove(state, 'p1', offer([1], { slots: [earth] }, {})), /Earth bases/);
+    assert.throws(() => applyMove(state, 'p1', offer([1], { slots: ['bonus:farthestOut'] }, {})), /bonus tokens/);
+    assert.throws(() => applyMove(state, 'p1', offer([1], { slots: ['colony:jupiter:0'] }, {})), /doesn't own/);
+    assert.throws(() => applyMove(state, 'p1', offer([1], { nukes: 2 }, {})), /nuke/);
+    assert.throws(() => applyMove(state, 'p1', offer([1], { espionage: ['insiderTrading'] }, {})), /No Insider Trading/);
+  });
+
+  test('asking for someone\'s colony/research: the offer must go to just them', () => {
+    const state = setup();
+    assert.throws(() => applyMove(state, 'p1', offer([1, 2], { iron: 1 }, { slots: ['colony:jupiter:0'] })), /send the offer to just them/);
+    assert.throws(() => applyMove(state, 'p1', offer([2], { iron: 1 }, { slots: ['colony:jupiter:0'] })), /Only Bob/);
+    state.slots['colony:saturn:0'] = 2;
+    assert.throws(() => applyMove(state, 'p1', offer([1], {}, { slots: ['colony:jupiter:0', 'colony:saturn:0'] })), /one player at a time/);
+    // Asking only for resources / nukes / cards can still go to several players.
+    assert.doesNotThrow(() => applyMove(state, 'p1', offer([1, 2], { iron: 1 }, { nukes: 1 })));
+  });
+
+  test('you need a free ship for each colony/research you receive (giving one back frees one)', () => {
+    // (0 ships left would mean 10 on the board: already won. So: 1 left, offered 2.)
+    const state = setup();
+    state.slots['bonus:farthestOut'] = 1; // he earns it with Jupiter anyway; settle it now
+    const fill = shipsLeft(state, 1) - 1;
+    for (let i = 0; i < fill; i++) state.slots[`fake:${i}`] = 1;
+    assert.equal(shipsLeft(state, 1), 1);
+    const open = applyMove(state, 'p1', offer([1], { slots: ['colony:mars:0', 'research:lunar'] }, {}));
+    assert.throws(() => applyMove(open, 'p2', accept()), /ships/);
+    assert.equal(getPlayerView(open, 'p2').actions.respondTrade.canAccept, false);
+    // Giving his Jupiter colony back frees a ship, so 2-for-1 works.
+    assert.doesNotThrow(() => trade(state, { slots: ['colony:mars:0', 'research:lunar'] }, { slots: ['colony:jupiter:0'] }));
+  });
+
+  test('nukes move both ways; you can only accept if you hold them', () => {
+    const after = trade(setup(), { nukes: 1 }, { nukes: 2, iron: 1 });
+    assert.equal(after.players[0].nukes, 2);
+    assert.equal(after.players[1].nukes, 1);
+    const open = applyMove(setup(), 'p1', offer([2], {}, { nukes: 1 })); // Cy has none
+    assert.throws(() => applyMove(open, 'p3', accept()), /nuke/);
+  });
+
+  test('giving espionage cards: the named cards move and count as new (usable next round)', () => {
+    const after = trade(setup(), { espionage: ['doubleAgents'] }, { iron: 1 });
+    assert.deepEqual(after.players[0].espionage, []);
+    const got = after.players[1].espionage.find((c) => c.type === 'doubleAgents');
+    assert.equal(got.roundGiven, 2);
+  });
+
+  test('asking for espionage cards: the accepter picks which, secretly; they move on confirm', () => {
+    let state = applyMove(setup(), 'p1', offer([1, 2], { iron: 2 }, { espionage: 1 }));
+    const bobOptions = getPlayerView(state, 'p2').actions.respondTrade;
+    assert.equal(bobOptions.pickCards, 1);
+    assert.deepEqual(bobOptions.cards, ['insiderTrading', 'hackThePlanet']);
+    assert.throws(() => applyMove(state, 'p2', accept()), /Pick 1/);
+    assert.throws(() => applyMove(state, 'p2', accept({ cards: ['doubleAgents'] })), /No Double Agents/);
+    assert.throws(() => applyMove(state, 'p3', accept({ cards: [] })), /espionage card/); // Cy has none
+    state = applyMove(state, 'p2', accept({ cards: ['hackThePlanet'] }));
+    assert.equal(getPlayerView(state, 'p1').trade.yourCards, undefined, 'Alice can\'t see which card');
+    assert.equal(getPlayerView(state, 'p1').trade.chosen, undefined);
+    assert.deepEqual(getPlayerView(state, 'p2').trade.yourCards, ['hackThePlanet']);
+    state = applyMove(state, 'p1', confirm(1));
+    assert.deepEqual(state.players[0].espionage.map((c) => c.type), ['doubleAgents', 'hackThePlanet']);
+    assert.deepEqual(state.players[1].espionage.map((c) => c.type), ['insiderTrading']);
+    // Only Alice and Bob see which card it was.
+    assert.equal(getPlayerView(state, 'p1').log.filter((e) => e.type === 'tradeCards').length, 1);
+    assert.equal(getPlayerView(state, 'p3').log.filter((e) => e.type === 'tradeCards').length, 0);
+  });
+
+  test('a trade can win the game, after monopolies and bonus tokens are settled', () => {
+    const state = setup();
+    for (let i = 0; vpOf(state, 0) < WIN_VP - 1; ) state.slots[`fake:${i++}`] = 0; // Alice at 9
+    const after = trade(state, { iron: 1 }, { slots: ['colony:jupiter:0'] });
+    assert.equal(after.winner, 0);
+    assert.equal(after.log.at(-1).type, 'win');
+  });
+
+  test('everything is checked again on confirm', () => {
+    let state = applyMove(setup(), 'p1', offer([1], { iron: 1 }, { espionage: 1 }));
+    state = applyMove(state, 'p2', accept({ cards: ['insiderTrading'] }));
+    state.players[1].espionage = state.players[1].espionage.filter((c) => c.type !== 'insiderTrading'); // gone somehow
+    assert.throws(() => applyMove(state, 'p1', confirm(1)), /Bob can't complete it/);
   });
 });

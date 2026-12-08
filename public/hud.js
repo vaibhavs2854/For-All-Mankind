@@ -207,6 +207,7 @@ function spyPile(cards, faces, justArrived) {
   pile.addEventListener('click', (event) => {
     event.stopPropagation();
     spyTrayOpen = !spyTrayOpen;
+    if (spyTrayOpen) discardTrayOpen = false; // one tray at a time
     closeSpyPopover();
     drawPlayerBar(currentGame);
   });
@@ -243,6 +244,72 @@ document.addEventListener('click', (event) => {
   if (!spyTrayOpen || openBubble) return;
   if (event.target.closest('#spy-tray, .spy-pile')) return;
   closeSpyTray();
+}, true);
+
+// ---------------------------------------------------------------------------
+// Discard pile: the espionage cards you've used (the server keeps them in
+// players[seat].discard, with roundUsed). Shows the last card you used, dimmed,
+// with the count; click it to see every used card in a tray above the bar.
+// Read-only: used cards can't be activated again.
+// ---------------------------------------------------------------------------
+
+let discardTrayOpen = false;
+let lastDiscardCount = null; // so a card you just used flashes onto the pile once
+
+function discardPile(discard = []) {
+  const justUsed = lastDiscardCount !== null && discard.length > lastDiscardCount;
+  lastDiscardCount = discard.length;
+  if (!discard.length) {
+    discardTrayOpen = false;
+    return html('div', { class: 'card spy-empty discard-empty', title: 'Espionage cards you use go here' }, 'Discard');
+  }
+  const top = espionageCard(discard[discard.length - 1]);
+  top.removeAttribute('title');
+  top.classList.add('discard-pile');
+  top.classList.toggle('open', discardTrayOpen);
+  top.classList.toggle('arrived', justUsed);
+  top.title = `Discard pile: ${discard.length} used espionage card${discard.length === 1 ? '' : 's'}. Click to ${discardTrayOpen ? 'collapse' : 'view'}`;
+  top.append(html('span', { class: 'spy-pile-label' }, discardTrayOpen ? '▾ Hide' : 'Discard'),
+    html('span', { class: 'count' }, String(discard.length)));
+  top.addEventListener('click', (event) => {
+    event.stopPropagation();
+    discardTrayOpen = !discardTrayOpen;
+    if (discardTrayOpen) spyTrayOpen = false; // one tray at a time
+    closeSpyPopover();
+    drawPlayerBar(currentGame);
+  });
+  if (discardTrayOpen) {
+    queueMicrotask(() => {
+      if (!top.isConnected) return;
+      // Most recent first, each labelled with the round you used it.
+      const faces = [...discard].reverse().map((card) => html('div', { class: 'discard-item' },
+        espionageCard(card),
+        html('div', { class: 'discard-round' }, card.roundUsed ? `Round ${card.roundUsed}` : '')));
+      const tray = html('div', { id: 'discard-tray', class: 'spy-tray discard-tray' },
+        html('div', { class: 'bar-label' }, `Your discard pile (${discard.length})`),
+        html('div', { class: 'spy-tray-cards' }, ...faces));
+      tray.addEventListener('click', (event) => event.stopPropagation());
+      document.body.append(tray);
+      const p = top.getBoundingClientRect();
+      const t = tray.getBoundingClientRect();
+      tray.style.left = `${Math.max(8, Math.min(p.left, innerWidth - t.width - 8))}px`;
+      tray.style.top = `${Math.max(8, p.top - t.height - 10)}px`;
+    });
+  }
+  return top;
+}
+
+function closeDiscardTray() {
+  if (!discardTrayOpen) return false;
+  discardTrayOpen = false;
+  if (currentGame) drawPlayerBar(currentGame);
+  return true;
+}
+
+document.addEventListener('click', (event) => {
+  if (!discardTrayOpen) return;
+  if (event.target.closest('#discard-tray, .discard-pile')) return;
+  closeDiscardTray();
 }, true);
 
 // ---------------------------------------------------------------------------
@@ -486,7 +553,7 @@ function showBubble(el, anchor) {
 // All prices come from the server: game.actions.buildColony (colonyOptions)
 // and game.actions.buyResearch (researchOptions), which have the same shape.
 
-const BUILD_ACTIONS = { colony: 'buildColony', research: 'buyResearch', nuke: 'launchNuke' };
+const BUILD_ACTIONS = { colony: 'buildColony', research: 'buyResearch', nuke: 'launchNuke', earth: 'chooseEarth' };
 const planetName = (id) => id[0].toUpperCase() + id.slice(1);
 const choicesFor = (mode) => currentGame?.actions?.[BUILD_ACTIONS[mode]] ?? { ok: false, reason: 'Unknown', slots: [] };
 const choiceFor = (slotId) => (buildMode ? choicesFor(buildMode).slots.find((o) => o.slot === slotId) : undefined);
@@ -507,6 +574,8 @@ function routeLabel(option) {
 }
 
 function setBuildMode(mode) {
+  // Picking your starting colony isn't optional: Esc/Cancel just closes the bubble.
+  if (!mode && choicesFor('earth').ok) mode = 'earth';
   buildMode = mode && choicesFor(mode).ok ? mode : null;
   closeSpyPopover();
   clearRoute();
@@ -529,7 +598,9 @@ function markSlots() {
     el.classList.add(option.affordable ? 'can-build' : 'cant-build');
     el.title = buildMode === 'nuke'
       ? `Nuke ${currentGame.players[option.owner].name}'s ${slotName(option.slot)}`
-      : `${slotName(option.slot)} · ${formatResources(option.cost)}${option.affordable ? '' : ` · ${option.reason}`}`;
+      : buildMode === 'earth'
+        ? `${slotName(option.slot)} · start with ${formatResources(option.gained)}`
+        : `${slotName(option.slot)} · ${formatResources(option.cost)}${option.affordable ? '' : ` · ${option.reason}`}`;
   }
 }
 
@@ -561,7 +632,7 @@ function openBuildPopover(anchor, option) {
   const wasOpen = openBubble?.anchor === anchor;
   closeSpyPopover();
   if (wasOpen) return;
-  const bubble = { research: researchBubble, nuke: nukeTargetBubble }[buildMode] ?? colonyBubble;
+  const bubble = { research: researchBubble, nuke: nukeTargetBubble, earth: earthBubble }[buildMode] ?? colonyBubble;
   showBubble(bubble(option), anchor);
 }
 
@@ -610,6 +681,22 @@ function nukeTargetBubble(option) {
     option.canBlock ? html('div', { class: 'spy-popover-reason' },
       `${owner.name} has International Friendship Station and a nuke: they can block this. Your nuke is used either way.`) : '',
     html('div', { class: 'popover-buttons' }, cancel, launch));
+}
+
+// Setup phase: the bubble on a free Earth colony. Colonize sends chooseEarth.
+function earthBubble(option) {
+  const colonize = html('button', { type: 'button', class: 'activate' }, 'Colonize');
+  colonize.addEventListener('click', () => {
+    sendMove({ type: 'chooseEarth', slot: option.slot });
+    closeSpyPopover();
+  });
+  const cancel = html('button', { type: 'button', class: 'cancel' }, 'Cancel');
+  cancel.addEventListener('click', () => closeSpyPopover());
+  return html('div', { class: 'spy-popover colony-popover', style: `--accent: ${RESOURCES[option.resource].color}`, role: 'dialog' },
+    html('div', { class: 'spy-popover-name' }, `Start on ${slotName(option.slot)}`),
+    html('p', {}, `Your Earth base: +1 VP, and it produces 1 of each resource plus a 2nd ${RESOURCES[option.resource].label} every turn. Nukes can't touch it.`),
+    html('div', { class: 'colony-breakdown' }, html('div', {}, `Starting hand: ${formatResources(option.gained)}`)),
+    html('div', { class: 'popover-buttons' }, cancel, colonize));
 }
 
 function colonyBubble(option) {
@@ -675,6 +762,7 @@ document.addEventListener('keydown', (event) => {
   if (tradeOpen && !currentGame?.trade) closeTradeWindow();
   else if (openBubble) closeSpyPopover();
   else if (closeSpyTray()) { /* collapsed the card tray */ }
+  else if (closeDiscardTray()) { /* collapsed the discard tray */ }
   else if (buildMode) setBuildMode(null);
 });
 
@@ -725,8 +813,9 @@ function effectDetails(game, entry) {
 function logItem(game, entry) {
   const who = () => playerName(game, entry.seat);
   switch (entry.type) {
-    case 'gameStart': return html('li', { class: 'log-round' }, 'Game started · Round 1');
+    case 'gameStart': return html('li', { class: 'log-round' }, 'Game started');
     case 'roundStart': return html('li', { class: 'log-round' }, `Round ${entry.round}`);
+    case 'setupDone': return html('li', { class: 'log-round' }, 'Everyone has landed · Round 1 begins');
     case 'earth': return html('li', {}, who(), ` starts on ${slotName(entry.slot)}`);
     case 'collect': return html('li', {}, who(), ` collected ${formatResources(entry.gained)}`);
     case 'activate': return html('li', {}, who(), ` activated ${cardName(entry.card)}`,
@@ -763,6 +852,9 @@ function logItem(game, entry) {
     case 'tradeOffer': return html('li', {}, who(), ' offered ', ...seatList(game, entry.offeredTo), ` ${tradeTerms(entry)}`);
     case 'tradeResponse': return html('li', {}, who(), entry.accept ? ' accepted ' : ' rejected ', playerName(game, entry.offerer), '\'s offer');
     case 'trade': return html('li', {}, who(), ' traded with ', playerName(game, entry.with), `: ${tradeTerms(entry)}`);
+    case 'tradeCards': return entry.seat === game.you
+      ? html('li', { class: 'log-private' }, `You gave ${entry.cards.map(cardName).join(', ')} to `, playerName(game, entry.with))
+      : html('li', { class: 'log-private' }, `You got ${entry.cards.map(cardName).join(', ')} from `, playerName(game, entry.seat));
     case 'tradeClosed': return html('li', {}, who(), `'s trade offer ${{ rejected: 'was rejected by everyone', cancelled: 'was cancelled', expired: 'expired' }[entry.reason] ?? 'closed'}`);
     case 'drewCard': return html('li', { class: 'log-private' }, entry.bottom
       ? `You kept ${cardName(entry.card)}; ${cardName(entry.bottom)} went to the bottom of the deck`
@@ -778,7 +870,8 @@ function logItem(game, entry) {
 // ---------------------------------------------------------------------------
 
 function drawPlayerBar(game) {
-  document.getElementById('spy-tray')?.remove(); // espionageStack redraws it if it's open
+  document.getElementById('spy-tray')?.remove(); // espionageStack / discardPile redraw these if open
+  document.getElementById('discard-tray')?.remove();
   const section = (label, ...children) =>
     html('div', { class: 'bar-section' }, html('div', { class: 'bar-label' }, label), ...children);
   const actionsSection = (label, ...children) => {
@@ -789,6 +882,8 @@ function drawPlayerBar(game) {
 
   const me = game.players[game.you];
   const myTurn = game.phase === 'play' && game.currentSeat === game.you;
+  if (game.phase === 'setup' && !hasEarthBase(game, game.you)) return drawSetupPrompt(game);
+  document.getElementById('player-bar').classList.remove('setup-prompt');
   // Not built yet: disabled so nobody thinks they're broken.
 
   // Buy espionage: the price is on the button. Whether it's enabled comes
@@ -857,8 +952,9 @@ function drawPlayerBar(game) {
     section('Espionage & nukes',
       html('div', { class: 'cards' },
         espionageStack(me.espionage, me),
-        nukeCard(me))),
-    actionsSection(myTurn ? 'Actions: your turn' : `Waiting for ${game.players[game.currentSeat].name}`,
+        nukeCard(me),
+        discardPile(me.discard))),
+    actionsSection(game.winner !== null ? 'Game over' : myTurn ? 'Actions: your turn' : `Waiting for ${game.players[game.currentSeat].name}`,
       html('div', { class: 'action-buttons' },
         buildButton('colony', 'Buy colony', 'colony'), buildButton('research', 'Buy research', 'research'),
         buySpy, tradeButton(game))),
@@ -906,6 +1002,30 @@ function drawSidebar(game) {
 // Turn banner (in the page header)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Setup phase: everyone picks an Earth base, Player 4 first. Until you've
+// picked, the player bar is just a message; once you have, it shows your
+// starting hand (dealt from the Bank) while the others pick.
+// ---------------------------------------------------------------------------
+
+const hasEarthBase = (game, seat) =>
+  Object.entries(game.slots).some(([slot, owner]) => owner === seat && slot.startsWith('colony:earth:'));
+
+function drawSetupPrompt(game) {
+  const bar = document.getElementById('player-bar');
+  bar.classList.add('setup-prompt');
+  const mine = game.currentSeat === game.you;
+  // Humans still to pick before you: the picks go down from Player 4, so
+  // that's the seats from you+1 up to the current picker. Bots pick
+  // instantly, so they don't count.
+  const ahead = game.players.slice(game.you + 1, game.currentSeat + 1).filter((p) => !p.is_bot).length;
+  bar.replaceChildren(html('div', { class: 'setup-message' },
+    html('div', { class: 'setup-title' }, mine ? 'Pick a starting colony' : html('span', {}, 'Waiting for ', playerName(game, game.currentSeat), ' to pick a starting colony')),
+    html('div', { class: 'setup-sub' }, mine
+      ? 'Click one of the glowing Earth colonies, then Colonize. It\'s your Earth base and your starting hand.'
+      : `You pick ${ahead === 1 ? 'next' : `after ${ahead} more players`}.`)));
+}
+
 function drawTurnBanner(game) {
   const banner = document.getElementById('turn-banner');
   if (game.winner !== null) {
@@ -917,7 +1037,9 @@ function drawTurnBanner(game) {
   }
   const current = game.players[game.currentSeat];
   const mine = game.currentSeat === game.you;
-  banner.textContent = `Round ${game.round} · ${mine ? 'Your turn' : `${current.name}'s turn`}`;
+  banner.textContent = game.phase === 'setup'
+    ? `Setup · ${mine ? 'Pick a starting colony' : `${current.name} is picking`}`
+    : `Round ${game.round} · ${mine ? 'Your turn' : `${current.name}'s turn`}`;
   banner.style.setProperty('--player', current.color);
   banner.classList.toggle('mine', mine);
 }
@@ -930,9 +1052,11 @@ function drawTurnBanner(game) {
 // options.sendMove(move): how the HUD's buttons send moves (client.js).
 export function renderHud(game, options = {}) {
   if (options.sendMove) sendMove = options.sendMove;
+  roomInfo = { host: options.host ?? { isYou: false, name: 'the host' }, playAgain: options.playAgain ?? null };
   currentGame = game;
   closeSpyPopover(); // the cards it pointed at are about to be redrawn
   if (buildMode && !choicesFor(buildMode).ok) buildMode = null; // e.g. your turn ended
+  if (choicesFor('earth').ok) buildMode = 'earth'; // setup: your pick, the Earth slots light up
   clearRoute();
   markSlots(); // the prices may have changed (planets moved, resources spent)
   drawTurnBanner(game);
@@ -942,6 +1066,146 @@ export function renderHud(game, options = {}) {
   drawTradeWindow(game);
   drawNukeAttack(game);
   playLogAnimations(game);
+  drawGameOver(game);
+}
+
+// ---------------------------------------------------------------------------
+// Game over screen
+// ---------------------------------------------------------------------------
+// When someone wins: the winner (with confetti), final scores for everyone,
+// and Play again (host only; it's the same start_game the lobby uses, which
+// the server allows once a game is over). "View board" hides it to look at
+// the final board; a small button brings it back.
+
+let roomInfo = { host: { isYou: false, name: 'the host' }, playAgain: null };
+let resultsHidden = false;
+let confettiShown = false;
+
+function drawGameOver(game) {
+  document.getElementById('game-over')?.remove();
+  if (game.winner === null) { // a game in progress (or a new one): reset
+    resultsHidden = false;
+    confettiShown = false;
+    return;
+  }
+  if (resultsHidden) {
+    const show = html('button', { type: 'button', id: 'game-over', class: 'show-results' }, '🏆 Show results');
+    show.addEventListener('click', () => { resultsHidden = false; drawGameOver(currentGame); });
+    document.body.append(show);
+    return;
+  }
+  const winner = game.players[game.winner];
+  const scores = finalScores(game); // both tables list players in this order
+  const rowClass = (row) => (row.seat === game.winner ? 'winner' : '');
+  const who = (row) => html('td', { class: 'who' }, html('span', { class: 'player-ship' }, shipIcon(game.players[row.seat].color)),
+    playerName(game, row.seat), row.seat === game.you ? ' (you)' : '', game.players[row.seat].is_bot ? ' 🤖' : '');
+  const table = (headings, rows) => html('table', { class: 'final-scores' },
+    html('thead', {}, html('tr', {}, ...headings.map((h) => html('th', {}, h)))),
+    html('tbody', {}, ...rows));
+
+  const scoreRows = scores.map((row, rank) => html('tr', { class: rowClass(row) },
+    html('td', { class: 'rank' }, rank === 0 ? '🏆' : String(rank + 1)),
+    who(row),
+    html('td', { class: 'num vp' }, String(row.vp)),
+    html('td', { class: 'num' }, String(row.colonies)),
+    html('td', { class: 'num' }, String(row.research)),
+    html('td', { class: 'tokens' }, row.tokens.length ? row.tokens.join(', ') : '–')));
+  const statRows = scores.map((row) => html('tr', { class: rowClass(row) },
+    html('td', { class: 'rank' }),
+    who(row),
+    statCell(row.acquired, ACQUIRED_LABELS),
+    statCell(row.used, USED_LABELS),
+    statCell(row.spied, row.spiedLabels),
+    statCell({ hit: row.nukes.landed ?? 0, blocked: (row.nukes.launched ?? 0) - (row.nukes.landed ?? 0) }, NUKE_LABELS),
+    nukeRateCell(row.nukes)));
+
+  const viewBoard = html('button', { type: 'button', class: 'cancel' }, 'View board');
+  viewBoard.addEventListener('click', () => { resultsHidden = true; drawGameOver(currentGame); });
+  let again;
+  if (roomInfo.host.isYou && roomInfo.playAgain) {
+    again = html('button', { type: 'button', class: 'activate' }, 'Play again');
+    again.addEventListener('click', () => roomInfo.playAgain());
+  } else {
+    again = html('div', { class: 'game-over-wait' }, `Waiting for ${roomInfo.host.name} to start a new game…`);
+  }
+
+  const overlay = html('div', { id: 'game-over', class: 'trade-overlay game-over' },
+    html('div', { class: 'trade-dialog game-over-dialog', role: 'dialog', style: `--accent: ${winner.color}` },
+      html('div', { class: 'game-over-title' }, '🏆 ', game.winner === game.you ? 'You win!' : `${winner.name} wins!`),
+      html('div', { class: 'game-over-sub' }, `${winner.name} reached ${winner.vp} VP in round ${game.round}`),
+      table(['', 'Player', 'VP', 'Colonies', 'Research', 'Bonus tokens'], scoreRows),
+      html('div', { class: 'game-over-section' }, 'Stats'),
+      table(['', 'Player', 'Resources acquired', 'Resources used', 'Espionage cards used', 'Nukes used', 'Nuke success rate'], statRows),
+      html('div', { class: 'popover-buttons' }, viewBoard, again)));
+  document.body.append(overlay);
+  if (!confettiShown) {
+    confettiShown = true;
+    confetti(overlay, winner.color);
+  }
+}
+
+// Everyone's final tally from the board, highest VP first (ties: turn order).
+function finalScores(game) {
+  return game.players.map((p, seat) => {
+    const mine = Object.entries(game.slots).filter(([, owner]) => owner === seat).map(([slot]) => slot);
+    return {
+      seat,
+      vp: p.vp,
+      colonies: mine.filter((s) => s.startsWith('colony:')).length,
+      research: mine.filter((s) => s.startsWith('research:')).length,
+      tokens: mine.filter((s) => s.startsWith('bonus:')).map((s) => BONUSES.find((b) => b.id === s.slice(6))?.name ?? s),
+      // Espionage cards used, by card type, e.g. { misplacedShipments: 2 }.
+      spied: countBy(p.discard ?? [], (card) => card.type),
+      spiedLabels: Object.fromEntries((p.discard ?? []).map((card) => [card.type, cardName(card.type)])),
+      acquired: p.stats?.acquired ?? {},
+      used: p.stats?.used ?? {},
+      nukes: p.stats?.nukes ?? {},
+    };
+  }).sort((a, b) => b.vp - a.vp || a.seat - b.seat);
+}
+
+// Stats the server counted by source, e.g. acquired { start: 5, collected: 40 }.
+// The cell shows the total; hovering shows the breakdown.
+const ACQUIRED_LABELS = { start: 'Starting hand', collected: 'Collected', stolen: 'Stolen', insider: 'Insider Trading', traded: 'Traded for' };
+const USED_LABELS = { colonies: 'Colonies', research: 'Research', buyEspionage: 'Buying espionage', activate: 'Activating espionage', traded: 'Traded away' };
+
+const NUKE_LABELS = { hit: 'Hit', blocked: 'Blocked' };
+
+// "2 / 3 (67%)": nukes that hit out of nukes launched; "–" if none launched.
+function nukeRateCell({ launched = 0, landed = 0 }) {
+  if (!launched) return html('td', { class: 'num stat' }, '–');
+  return html('td', { class: 'num stat', title: `${landed} of ${launched} nuke${launched === 1 ? '' : 's'} hit${landed < launched ? `; ${launched - landed} blocked by Friendship Station` : ''}` },
+    `${landed} / ${launched} (${Math.round((100 * landed) / launched)}%)`);
+}
+
+const countBy = (list, key) => list.reduce((counts, item) => {
+  counts[key(item)] = (counts[key(item)] ?? 0) + 1;
+  return counts;
+}, {});
+
+function statCell(counts, labels) {
+  const parts = Object.entries(labels).filter(([key]) => counts[key]).map(([key, label]) => `${label}: ${counts[key]}`);
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  return html('td', { class: `num stat${parts.length ? ' has-breakdown' : ''}`, title: parts.join('\n') }, String(total));
+}
+
+// Paper confetti falling over the results, in the winner's colour and gold.
+function confetti(container, color) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const colors = [color, '#f2c12e', '#ffffff', '#ff8787', '#74c0fc'];
+  for (let i = 0; i < 70; i++) {
+    const piece = html('span', { class: 'confetti' });
+    piece.style.left = `${Math.random() * 100}%`;
+    piece.style.background = colors[i % colors.length];
+    piece.style.width = `${6 + Math.random() * 6}px`;
+    piece.style.height = `${8 + Math.random() * 8}px`;
+    container.append(piece);
+    piece.animate([
+      { transform: `translate(0, -10vh) rotate(0deg)`, opacity: 1 },
+      { transform: `translate(${(Math.random() - 0.5) * 200}px, 105vh) rotate(${Math.random() * 720 - 360}deg)`, opacity: 0.9 },
+    ], { duration: 2200 + Math.random() * 1800, delay: Math.random() * 600, easing: 'cubic-bezier(0.2, 0.6, 0.4, 1)', fill: 'forwards' })
+      .onfinish = () => piece.remove();
+  }
 }
 
 // Friendship Station: a nuke is heading for someone who can block it.
@@ -992,7 +1256,7 @@ function playLogAnimations(game) {
   seenLogLength = game.log.length;
   let wait = 0; // each player's collection flies after the previous one
   for (const entry of fresh) {
-    if (entry.type === 'collect' && Object.values(entry.gained ?? {}).some((n) => n > 0)) {
+    if ((entry.type === 'collect' || entry.type === 'earth') && Object.values(entry.gained ?? {}).some((n) => n > 0)) {
       dealResources(game, entry.seat, entry.gained, wait);
       wait += 550;
     }
@@ -1118,15 +1382,44 @@ function drawSuperspyChoice(game) {
 //   Players: "Send offer" opens game.trade. The window then shows the offer:
 //            ✓ / ✗ / … next to each player, a countdown, Cancel, and you
 //            click a player who accepted to complete the trade with them.
+// Besides resources (§12): colonies & research, espionage cards and nukes,
+// in sections under each column (players only; the Bank takes resources).
+// Asking for a player's colony/research sends the offer to just them.
 // The draft lives here (not in the game state) so it survives redraws.
 
 let tradeOpen = false;
-let tradeDraft = null; // { give, get, to: [seats], bank: bool }
+// { give, get, to: [seats], bank: bool }. give/get: resources plus
+// slots: [...], nukes: n; give.cards: indexes into your espionage hand;
+// get.espionage: how many cards you want (they pick which).
+let tradeDraft = null;
+let tradeCardPick = { offer: null, picked: [] }; // incoming offer: which of your cards you'd give
 let tradePick = null; // offer mode: the accepted player you've clicked
 let tradeClock = null; // countdown interval
 let lastOfferId = null;
 
 const noResources = () => Object.fromEntries(RESOURCE_ORDER.map((r) => [r, 0]));
+const newDraft = () => ({
+  give: { ...noResources(), slots: [], cards: [], nukes: 0 },
+  get: { ...noResources(), slots: [], espionage: 0, nukes: 0 },
+  to: [], bank: false,
+});
+const draftHasExtras = (d) => Boolean(d.give.slots.length || d.give.cards.length || d.give.nukes || d.get.slots.length || d.get.espionage || d.get.nukes);
+
+// A bundle's non-resource parts as short phrases, e.g. ["Mars (Water) colony",
+// "Lunar Outpost", "Double Agents", "2 espionage cards (their choice)", "1 nuke"].
+function extrasText(bundle) {
+  const parts = (bundle.slots ?? []).map((slot) => (slot.startsWith('colony:') ? `${slotName(slot)} colony` : slotName(slot)));
+  if (Array.isArray(bundle.espionage)) parts.push(...bundle.espionage.map(cardName));
+  else if (bundle.espionage) parts.push(`${bundle.espionage} espionage card${bundle.espionage === 1 ? '' : 's'} (their choice)`);
+  if (bundle.nukes) parts.push(`${bundle.nukes} nuke${bundle.nukes === 1 ? '' : 's'}`);
+  return parts;
+}
+
+// "2 Iron, Mars (Water) colony": resources and everything else, in words.
+function bundleText(bundle) {
+  const resources = RESOURCE_ORDER.some((r) => bundle[r]) ? [formatResources(bundle)] : [];
+  return [...resources, ...extrasText(bundle)].join(', ') || 'nothing';
+}
 
 function tradeButton(game) {
   const can = game.actions?.trade ?? { ok: false, reason: 'Unknown' };
@@ -1136,7 +1429,7 @@ function tradeButton(game) {
   button.addEventListener('click', (event) => {
     event.stopPropagation();
     tradeOpen = true;
-    tradeDraft = { give: noResources(), get: noResources(), to: [], bank: false };
+    tradeDraft = newDraft();
     drawTradeWindow(currentGame);
   });
   return button;
@@ -1149,11 +1442,11 @@ function closeTradeWindow() {
   drawTradeWindow(currentGame);
 }
 
-// "2 Iron for 1 Water", "2 Fuel (a gift)", "nothing for 1 Water"
+// "2 Iron for 1 Water", "2 Fuel (a gift)", "nothing for 1 Water",
+// "Mars (Water) colony for 1 nuke"
 function tradeTerms({ give, get }) {
-  const has = (x) => Object.values(x ?? {}).some((n) => n > 0);
-  if (!has(get)) return `${formatResources(give)} (a gift)`;
-  return `${formatResources(give)} for ${formatResources(get)}`;
+  if (bundleText(get ?? {}) === 'nothing') return `${bundleText(give)} (a gift)`;
+  return `${bundleText(give)} for ${bundleText(get)}`;
 }
 
 const seatList = (game, seats) => seats.flatMap((seat, i) => [i ? ', ' : '', playerName(game, seat)]);
@@ -1178,7 +1471,7 @@ function drawTradeWindow(game) {
     tradeOpen = false;
     return;
   }
-  if (!tradeDraft) tradeDraft = { give: noResources(), get: noResources(), to: [], bank: false };
+  if (!tradeDraft) tradeDraft = newDraft();
   const body = offer ? offerView(game, offer) : draftView(game);
   document.body.append(html('div', { id: 'trade-window', class: 'trade-overlay' },
     html('div', { class: 'trade-dialog', role: 'dialog' }, ...body)));
@@ -1186,7 +1479,7 @@ function drawTradeWindow(game) {
 
 // One column of resources. counts: { iron: 2, ... }. With `change`, each row
 // gets − / + and a clickable icon; without, it's read-only.
-function resourceColumn(title, counts, change, cap) {
+function resourceColumn(title, counts, change, cap, ...extras) {
   const rows = RESOURCE_ORDER.map((r) => {
     const n = counts[r] ?? 0;
     const icon = html('button', { type: 'button', class: 'res-pick', title: RESOURCES[r].label }, resourceIcon(r, 30));
@@ -1204,7 +1497,55 @@ function resourceColumn(title, counts, change, cap) {
     icon.addEventListener('click', () => !plus.disabled && change(r, +1));
     return html('div', { class: 'trade-row' }, minus, plus, icon, count);
   });
-  return html('div', { class: 'trade-column' }, html('div', { class: 'trade-heading' }, title), ...rows);
+  return html('div', { class: 'trade-column' }, html('div', { class: 'trade-heading' }, title), ...rows, ...extras.filter(Boolean));
+}
+
+// --- Colonies, research, espionage cards and nukes in the trade window ------
+
+// A titled group of toggle chips under a column; nothing if there are none.
+function extrasSection(title, chips) {
+  if (!chips.length) return null;
+  return html('div', { class: 'trade-extras' }, html('div', { class: 'trade-subheading' }, title), html('div', { class: 'trade-chips' }, ...chips));
+}
+
+// A toggle chip: a colony/research or an espionage card.
+function itemChip(label, { selected = false, color = null, title = '', onClick = null, disabled = false } = {}) {
+  const chip = html('button', { type: 'button', class: `trade-item${selected ? ' selected' : ''}`, title, ...(color ? { style: `--item: ${color}` } : {}) }, label);
+  chip.disabled = disabled || !onClick;
+  if (onClick) chip.addEventListener('click', onClick);
+  return chip;
+}
+
+// − n + for a count (nukes, espionage cards).
+function countStepper(label, n, cap, onChange, title = '') {
+  const minus = html('button', { type: 'button', class: 'step' }, '−');
+  const plus = html('button', { type: 'button', class: 'step' }, '+');
+  minus.disabled = n === 0;
+  plus.disabled = n >= cap;
+  minus.addEventListener('click', () => onChange(-1));
+  plus.addEventListener('click', () => onChange(+1));
+  return html('div', { class: 'trade-row trade-stepper', title }, minus, plus, html('span', { class: 'trade-stepper-label' }, label), html('span', { class: 'trade-count' }, String(n)));
+}
+
+// Colonies/research a seat could trade: everything they own but Earth bases and bonus tokens.
+const tradableSlots = (game, seat) => Object.entries(game.slots)
+  .filter(([slot, owner]) => owner === seat && /^(colony|research):/.test(slot) && !slot.startsWith('colony:earth:'))
+  .map(([slot]) => slot);
+
+const slotColor = (slot) => (slot.startsWith('colony:')
+  ? RESOURCES[COLONIES[slot.split(':')[1]][Number(slot.split(':')[2])]].color
+  : '#b8962e');
+const slotChipLabel = (slot) => (slot.startsWith('colony:') ? `${slotName(slot)} colony` : slotName(slot));
+
+// Read-only list of a bundle's extras, for the offer views.
+function extrasReadOnly(bundle) {
+  const chips = [
+    ...(bundle.slots ?? []).map((slot) => itemChip(slotChipLabel(slot), { selected: true, color: slotColor(slot) })),
+    ...(Array.isArray(bundle.espionage) ? bundle.espionage.map((t) => itemChip(cardName(t), { selected: true, color: ESPIONAGE_CARDS[t]?.accent })) : []),
+    ...(typeof bundle.espionage === 'number' && bundle.espionage ? [itemChip(`${bundle.espionage} espionage card${bundle.espionage === 1 ? '' : 's'} (their choice)`, { selected: true, color: '#7b4bd1' })] : []),
+    ...(bundle.nukes ? [itemChip(`${bundle.nukes} nuke${bundle.nukes === 1 ? '' : 's'}`, { selected: true, color: '#f2c12e' })] : []),
+  ];
+  return extrasSection('Also', chips);
 }
 
 // A player (or the Bank) in the middle column.
@@ -1229,19 +1570,50 @@ function draftView(game) {
     d[side][r] = Math.max(0, d[side][r] + delta);
     redraw();
   };
-  const give = resourceColumn('Resources to give', d.give, change('give'), (r) => me.resources[r]);
-  const get = resourceColumn('Resources to receive', d.get, change('get'), (r) => (d.bank ? game.bank.resources[r] : 99));
+  const toggle = (list, item) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+  // Asking for a player's colony/research locks the offer to them.
+  const askedFrom = d.get.slots.length ? game.slots[d.get.slots[0]] : null;
+  const recipients = d.to.length ? d.to : partners;
+  const giveExtras = d.bank ? [] : [
+    extrasSection('Colonies & research', tradableSlots(game, game.you).map((slot) => itemChip(slotChipLabel(slot), {
+      selected: d.give.slots.includes(slot), color: slotColor(slot),
+      onClick: () => { d.give.slots = toggle(d.give.slots, slot); redraw(); },
+    }))),
+    extrasSection('Espionage cards', me.espionage.map((card, i) => itemChip(cardName(card.type), {
+      selected: d.give.cards.includes(i), color: ESPIONAGE_CARDS[card.type]?.accent,
+      onClick: () => { d.give.cards = toggle(d.give.cards, i); redraw(); },
+    }))),
+    me.nukes ? countStepper('Nukes', d.give.nukes, me.nukes, (delta) => { d.give.nukes += delta; redraw(); }) : null,
+  ];
+  const getExtras = d.bank ? [] : [
+    ...partners.map((seat) => extrasSection(`${game.players[seat].name}'s colonies & research`, tradableSlots(game, seat).map((slot) => itemChip(slotChipLabel(slot), {
+      selected: d.get.slots.includes(slot), color: slotColor(slot),
+      disabled: askedFrom !== null && askedFrom !== seat,
+      title: askedFrom !== null && askedFrom !== seat ? `Ask one player at a time (you're asking ${game.players[askedFrom].name})` : `Ask ${game.players[seat].name} for it (the offer goes to just them)`,
+      onClick: () => {
+        d.get.slots = toggle(d.get.slots, slot);
+        if (d.get.slots.length) { d.to = [seat]; d.bank = false; }
+        redraw();
+      },
+    })))),
+    countStepper('Espionage cards', d.get.espionage, Math.max(0, ...recipients.map((s) => game.players[s].espionageCount ?? 0)),
+      (delta) => { d.get.espionage += delta; redraw(); }, 'How many of their espionage cards you want: they pick which'),
+    countStepper('Nukes', d.get.nukes, Math.max(0, ...recipients.map((s) => game.players[s].nukes ?? 0)),
+      (delta) => { d.get.nukes += delta; redraw(); }),
+  ];
+  const give = resourceColumn('Resources to give', d.give, change('give'), (r) => me.resources[r], ...giveExtras);
+  const get = resourceColumn('Resources to receive', d.get, change('get'), (r) => (d.bank ? game.bank.resources[r] : 99), ...getExtras);
 
   const targets = [
     targetButton(`Bank (${rate}:1)`, '#8d9196', {
       selected: d.bank,
       title: `Trade ${rate} of one resource for 1 of your choice; happens at once`,
-      onClick: () => { d.bank = !d.bank; d.to = []; redraw(); },
+      onClick: () => { d.bank = !d.bank; d.to = []; d.get.slots = []; redraw(); },
     }),
     ...partners.map((seat) => targetButton(game.players[seat].name, game.players[seat].color, {
       selected: d.to.includes(seat),
-      title: 'Send the offer to this player',
-      onClick: () => {
+      title: askedFrom !== null && askedFrom !== seat ? `You're asking ${game.players[askedFrom].name} for a colony/research, so the offer goes to just them` : 'Send the offer to this player',
+      onClick: askedFrom !== null && askedFrom !== seat ? null : () => {
         d.bank = false;
         d.to = d.to.includes(seat) ? d.to.filter((s) => s !== seat) : [...d.to, seat].sort();
         redraw();
@@ -1253,9 +1625,9 @@ function draftView(game) {
   // What's wrong, if anything. Bank: the shared check. Players: the basics
   // (the server checks the rest, and the other player checks their own hand).
   let problem;
-  if (d.bank) problem = bankTradeProblem({ give: d.give, get: d.get, rate, hand: me.resources, bank: game.bank.resources });
+  if (d.bank) problem = draftHasExtras(d) ? 'The Bank only trades resources' : bankTradeProblem({ give: d.give, get: d.get, rate, hand: me.resources, bank: game.bank.resources });
   else if (!d.to.length) problem = 'Pick the Bank or who to send the offer to';
-  else if (!RESOURCE_ORDER.some((r) => d.give[r] || d.get[r])) problem = 'Pick something to give or receive';
+  else if (!RESOURCE_ORDER.some((r) => d.give[r] || d.get[r]) && !draftHasExtras(d)) problem = 'Pick something to give or receive';
   else {
     const both = RESOURCE_ORDER.find((r) => d.give[r] && d.get[r]);
     if (both) problem = `You can't give and receive ${RESOURCES[both].label} in the same trade`;
@@ -1271,7 +1643,8 @@ function draftView(game) {
       sendMove({ type: 'tradeBank', give: d.give, get: d.get });
       closeTradeWindow();
     } else {
-      sendMove({ type: 'offerTrade', to: d.to, give: d.give, get: d.get });
+      const { cards, ...give } = d.give;
+      sendMove({ type: 'offerTrade', to: d.to, give: { ...give, espionage: cards.map((i) => me.espionage[i].type) }, get: d.get });
     }
   });
   const cancel = html('button', { type: 'button', class: 'cancel' }, 'Close');
@@ -1320,9 +1693,9 @@ function offerView(game, offer) {
   return [
     html('div', { class: 'spy-popover-name' }, 'Your trade offer'),
     html('div', { class: 'trade-grid' },
-      resourceColumn('You give', offer.give),
+      resourceColumn('You give', offer.give, null, null, extrasReadOnly(offer.give)),
       html('div', { class: 'trade-column trade-targets' }, html('div', { class: 'trade-heading' }, 'Sent to'), ...targets),
-      resourceColumn('You receive', offer.get)),
+      resourceColumn('You receive', offer.get, null, null, extrasReadOnly(offer.get))),
     status,
     html('div', { class: 'popover-buttons' }, cancel, tradePick !== null ? complete : clock),
   ];
@@ -1363,34 +1736,50 @@ function drawIncomingOffer(game, offer) {
   });
 
   if (answer) {
+    // Asked for N espionage cards: pick which of yours to hand over.
+    if (tradeCardPick.offer !== offer.id) tradeCardPick = { offer: offer.id, picked: [] };
+    const need = answer.pickCards ?? 0;
+    const picked = tradeCardPick.picked;
+    const picker = need && answer.canAccept ? html('div', { class: 'trade-card-picker' },
+      html('div', { class: 'trade-subheading' }, `Pick ${need} of your espionage cards to give (${picked.length}/${need})`),
+      html('div', { class: 'trade-chips' }, ...answer.cards.map((type, i) => itemChip(cardName(type), {
+        selected: picked.includes(i), color: ESPIONAGE_CARDS[type]?.accent,
+        onClick: () => {
+          tradeCardPick.picked = picked.includes(i) ? picked.filter((x) => x !== i) : picked.length < need ? [...picked, i] : picked;
+          drawTradeWindow(currentGame);
+        },
+      })))) : null;
     const accept = html('button', { type: 'button', class: 'activate' }, 'Accept');
-    accept.disabled = !answer.canAccept;
-    accept.addEventListener('click', () => sendMove({ type: 'respondTrade', accept: true }));
+    accept.disabled = !answer.canAccept || picked.length !== need;
+    accept.addEventListener('click', () => sendMove({ type: 'respondTrade', accept: true, ...(need ? { cards: picked.map((i) => answer.cards[i]) } : {}) }));
     const reject = html('button', { type: 'button', class: 'reject' }, 'Reject');
     reject.addEventListener('click', () => sendMove({ type: 'respondTrade', accept: false }));
     document.body.append(html('div', { id: 'trade-window', class: 'trade-overlay' },
-      html('div', { class: 'trade-dialog incoming', role: 'dialog', style: `--accent: ${from.color}` },
+      html('div', { class: 'trade-dialog incoming', role: 'dialog', style: `--accent: ${from.color}` }, ...[
         html('div', { class: 'spy-popover-name' }, `${from.name} offers you a trade`),
         html('div', { class: 'trade-grid' },
-          resourceColumn('You receive', offer.give),
+          resourceColumn('You receive', offer.give, null, null, extrasReadOnly(offer.give)),
           html('div', { class: 'trade-column trade-targets' }, html('div', { class: 'trade-heading' }, 'Sent to'), ...targets),
-          resourceColumn('You give', offer.get)),
+          resourceColumn('You give', offer.get, null, null, extrasReadOnly(offer.get))),
+        picker,
         answer.canAccept
           ? html('div', { class: 'trade-status' }, `If you accept, ${from.name} picks who to trade with.`)
           : html('div', { class: 'trade-status bad' }, answer.reason),
-        html('div', { class: 'popover-buttons' }, reject, tradeCountdown(game, 'span'), accept))));
+        html('div', { class: 'popover-buttons' }, reject, tradeCountdown(game, 'span'), accept)].filter(Boolean))));
     return;
   }
 
   // The corner panel: the terms in words + icons, answers, countdown.
   const terms = (amounts) => {
-    const parts = RESOURCE_ORDER.filter((r) => amounts?.[r]).map((r) =>
-      html('span', { class: 'trade-chip' }, String(amounts[r]), resourceIcon(r, 16)));
+    const parts = [
+      ...RESOURCE_ORDER.filter((r) => amounts?.[r]).map((r) => html('span', { class: 'trade-chip' }, String(amounts[r]), resourceIcon(r, 16))),
+      ...extrasText(amounts ?? {}).map((text) => html('span', { class: 'trade-chip extra' }, text)),
+    ];
     return parts.length ? parts : [html('span', { class: 'trade-chip none' }, 'nothing')];
   };
   const mine = responses[game.you];
   const note = forMe
-    ? `You ${mine === 'accept' ? 'accepted' : 'rejected'}. ${mine === 'accept' ? `Waiting for ${from.name} to choose.` : ''}`
+    ? `You ${mine === 'accept' ? 'accepted' : 'rejected'}. ${mine === 'accept' ? `Waiting for ${from.name} to choose.` : ''}${offer.yourCards ? ` You'd give: ${offer.yourCards.map(cardName).join(', ')}.` : ''}`
     : 'Not sent to you.';
   document.body.append(html('div', { id: 'trade-window', class: 'trade-panel', style: `--accent: ${from.color}` },
     html('div', { class: 'trade-panel-head' },

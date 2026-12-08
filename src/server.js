@@ -241,14 +241,17 @@ function unseat(socket) {
   }
 }
 
-// A new game for everyone in the room: humans take the first seats and
-// createInitialState fills the rest with bots.
+// A new game for everyone in the room: createInitialState fills the empty
+// seats with bots, shuffles the turn order (a human always goes first), and
+// starts in the setup phase where everyone picks an Earth base.
 function dealNewGame(room) {
   const humans = room.players.map((p) => ({ id: p.id, name: p.name }));
   // FAM_TEST_CARDS=1 (npm run dev:cards) deals every human one of each
   // espionage card, for testing. Dev mode (FAM_DEV=1) gives every human 100
   // of each resource. Never set either for a real game.
   room.game = createInitialState(humans, crypto.randomInt(2 ** 31), {
+    randomSeats: true,
+    chooseEarth: true, // setup phase: everyone picks an Earth base, Player 4 first
     testCards: process.env.FAM_TEST_CARDS === '1',
     startResources: DEV ? 100 : 0,
   });

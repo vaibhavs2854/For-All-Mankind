@@ -116,6 +116,8 @@ Confirmed against the physical board:
 
 1. Players choose their starting Earth location in **reverse order**: Player 4, then 3, then 2,
    then 1.
+   - In our game the turn order itself is random (a human is always Player 1). Bots pick at
+     random when it's their go. Play starts with Player 1 once everyone has picked.
 2. Each Earth location produces **1 of each Resource, plus a 2nd of its specialty**. For example,
    Earth WATER produces 2 Water and 1 each of Iron, Oxygen, and Fuel, so 5 Resources in all.
 3. After choosing:
@@ -415,9 +417,21 @@ How we play trading online (house rulings, change if wrong):
 - **Bank:** you can trade several groups at once, each 3 of one resource (2 with Optimized
   Shipping Lanes) for 1 card: e.g. 6 Iron → 2 Water, or 3 Iron + 3 Fuel → 1 Water + 1 Oxygen.
   You can't give and receive the same resource.
-- **Players (resources only for now):** you send one offer to any of the other human players
-  (not bots). Each of them accepts or rejects once; you then pick one who accepted to complete
-  it, or cancel. It closes by itself if everyone rejects or after 30 seconds.
+- **Players:** you send one offer to any of the other human players (not bots). Each of them
+  accepts or rejects once; you then pick one who accepted to complete it, or cancel. It closes
+  by itself if everyone rejects or after 30 seconds.
+- An offer can include resources, colonies, research, Espionage Cards and Tactical Nukes, on
+  either side (never Earth bases or Bonus Tokens).
+  - **Colonies and research** move with their ship: the giver gets the ship back (−1 VP), the
+    receiver places one of theirs (+1 VP) and needs a free ship for it. Research powers move
+    too. A trade can win the game.
+  - **Asking for someone's colony or research** means only they can accept, so that offer goes
+    to just them.
+  - **Espionage Cards:** you name the cards you give (everyone sees the offer). You can't see
+    other players' cards, so you ask for a number of cards and whoever accepts picks which; only
+    the two of you learn which cards they were. A traded card is treated as new: it can be used
+    from next round.
+  - **Nukes:** any number, either way.
 - While your offer is open you can't do anything else. A player can only accept if they hold
   what you asked for; both hands are checked again when you complete the trade.
 - A one-sided offer (a gift) is allowed.
@@ -493,6 +507,8 @@ empty seats.
   hold Resources only so that players' Espionage Cards have something to steal.
 - A bot's **primary Resource** is its Earth location's specialty. Its **secondary Resources** are
   the others, in the order shown on its Earth location.
+- *House rule:* each bot gets a random, different name from: Jensen, Zuck, Elon, Dario,
+  Sam Altman, Tim Cook (skipping any name a human at the table is using).
 
 ### 14.2 Bot turn: roll the die
 
