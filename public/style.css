@@ -115,6 +115,7 @@ li.away { opacity: 0.5; }
 }
 .card.mini { --card-h: 2.6rem; border-radius: 4px; border-width: 1.5px; }
 .card .card-icon { width: 58%; height: auto; }
+.card.back-nuke .card-icon { width: 90%; } /* the bomb fills more of the card */
 .card .count {
   position: absolute; right: 3px; bottom: 3px; min-width: 1.5em; padding: 0 0.3em;
   border-radius: 999px; background: rgb(0 0 0 / 0.75); color: #fff;
@@ -226,8 +227,9 @@ li.away { opacity: 0.5; }
 .cards { display: flex; gap: 0.5rem; align-items: center; }
 /* The 4 action buttons: a 2 x 2 grid that fills the bar's height exactly
    (rows share it equally), so nothing gets cut off at the bottom. */
-.bar-section.actions { flex: none; }
-.action-buttons { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(6.5rem, auto)); grid-template-rows: 1fr 1fr; gap: 0.35rem; }
+.bar-section.actions { flex: 1 0 auto; } /* grows into spare room, never shrinks */
+.action-row { flex: 1; min-height: 0; display: flex; align-items: center; gap: 0.9rem; }
+.action-buttons { flex: none; align-self: stretch; display: grid; grid-template-columns: repeat(2, minmax(6.5rem, auto)); grid-template-rows: 1fr 1fr; gap: 0.35rem; }
 #player-bar button {
   font-weight: 600; border-radius: 6px; border: 1px solid #5d6b86; background: #36405a; color: #e8ecf2; cursor: pointer;
   padding: 0.15rem 0.6rem; font-size: 0.85rem; min-height: 0;
@@ -235,7 +237,7 @@ li.away { opacity: 0.5; }
 #player-bar button:hover:not(:disabled) { background: #445072; }
 #player-bar button:disabled { opacity: 0.45; cursor: not-allowed; }
 #player-bar .end-turn {
-  margin-left: auto; align-self: center; flex: none; padding: 0.9rem 1.3rem; font-size: 1.1rem;
+  margin-inline: auto; align-self: center; flex: none; padding: 0.9rem 1.3rem; font-size: 1.1rem;
   background: #2f9e44; border-color: #23803a;
 }
 #player-bar .end-turn:hover:not(:disabled) { background: #37b24d; }
@@ -311,12 +313,23 @@ li.away { opacity: 0.5; }
 .research-popover { --accent: #b49c2c; }
 .research-tier { margin-top: 0.15rem; color: #8a6d12; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
 .colony-breakdown .discount { color: #23803a; font-weight: 600; }
+/* The "?" bubble on a research: what a discount takes off the printed cost. */
+.colony-breakdown .discount-off { color: #c92a2a; font-weight: 600; }
+.cost-line { display: flex; align-items: center; gap: 0.3rem; }
+.cost-line-icons { display: inline-flex; gap: 2px; }
 /* Research rows: the printed price on the right (board.js costIcons). */
 .cost-icons { margin-left: auto; display: flex; flex: none; }
 .cost-icons .res-icon { width: calc(var(--slot) * 0.55); height: calc(var(--slot) * 0.55); }
 /* Repeats of the same resource overlap a little, like a small stack of cards. */
 .cost-icons .res-icon + .res-icon { margin-left: -2px; }
 .research .panel-row { gap: 0.45rem; }
+/* The "?" after a research or bonus name: opens its description bubble. */
+.info-btn {
+  flex: none; width: 1.1rem; height: 1.1rem; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 1px solid rgb(0 0 0 / 0.35); background: rgb(255 255 255 / 0.6); color: inherit;
+  font: 700 0.7rem/1 system-ui, sans-serif; opacity: 0.6;
+}
+.info-btn:hover, .info-btn.selected { opacity: 1; background: #fff; }
 .research .row-name { min-width: 0; letter-spacing: 0.06em; }
 /* Ganymede Station: a card's activation badge after the discount. */
 .spy .spy-cost.discounted { box-shadow: 0 0 0 2px #2f9e44; }

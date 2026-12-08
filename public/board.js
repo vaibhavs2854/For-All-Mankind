@@ -183,24 +183,77 @@ function drawOrbitLabels(svg) {
   svg.append(labels);
 }
 
+// Planets are drawn once and then moved, so a change of peg can glide along
+// the orbit instead of jumping. pegPoint() takes fractional pegs, so halfway
+// between peg 3 and 4 is pegPoint(id, 3.5): the planet follows its circle.
+const PLANET_GLIDE_MS = 1500;
+const MAX_GLIDE_PEGS = 3; // further than this (a new game, a reload) just jumps
+const planetEls = new Map(); // orbit id -> { g, title, shown (fractional peg), frame }
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
 function drawPlanets(planets) {
   const layer = document.getElementById('planet-layer');
-  layer.replaceChildren();
   for (const orbit of ORBITS) {
     const peg = planets[orbit.id];
-    if (peg === undefined) continue;
-    const [x, y] = pegPoint(orbit.id, peg);
-    const r = orbit.id === 'mercury' ? 17 : 22;
-    const g = el('g', { class: 'planet', transform: `translate(${x} ${y})` }, el('title', {}, `${orbit.name} (peg ${peg})`));
-    if (orbit.rings) {
-      g.append(el('ellipse', { rx: r * 1.7, ry: r * 0.55, fill: 'none', stroke: '#c99a1d', 'stroke-width': 5, transform: 'rotate(-20)' }));
+    let p = planetEls.get(orbit.id);
+    if (peg === undefined) {
+      p?.g.remove();
+      planetEls.delete(orbit.id);
+      continue;
     }
-    g.append(
-      el('circle', { r, fill: orbit.color }),
-      el('circle', { r, fill: 'url(#shine)' }),
-    );
-    layer.append(g);
+    if (!p) {
+      p = makePlanet(orbit);
+      layer.append(p.g);
+      planetEls.set(orbit.id, p);
+      placePlanet(orbit, p, peg);
+    } else {
+      glidePlanet(orbit, p, peg);
+    }
+    p.title.textContent = `${orbit.name} (peg ${peg})`;
   }
+}
+
+function makePlanet(orbit) {
+  const r = orbit.id === 'mercury' ? 17 : 22;
+  const title = el('title');
+  const g = el('g', { class: 'planet' }, title);
+  if (orbit.rings) {
+    g.append(el('ellipse', { rx: r * 1.7, ry: r * 0.55, fill: 'none', stroke: '#c99a1d', 'stroke-width': 5, transform: 'rotate(-20)' }));
+  }
+  g.append(el('circle', { r, fill: orbit.color }), el('circle', { r, fill: 'url(#shine)' }));
+  return { g, title, shown: null, target: null, frame: 0 };
+}
+
+function placePlanet(orbit, p, peg) {
+  const [x, y] = pegPoint(orbit.id, peg);
+  p.g.setAttribute('transform', `translate(${x} ${y})`);
+  p.shown = peg;
+}
+
+// Slide from wherever the planet is drawn now (maybe mid-glide) to `peg`,
+// the short way round the orbit, easing in and out.
+function glidePlanet(orbit, p, peg) {
+  if (p.target === peg || (p.target === null && p.shown === peg)) return;
+  cancelAnimationFrame(p.frame);
+  p.target = peg;
+  let steps = (peg - p.shown) % orbit.pegs;
+  if (steps > orbit.pegs / 2) steps -= orbit.pegs;
+  if (steps < -orbit.pegs / 2) steps += orbit.pegs;
+  if (Math.abs(steps) > MAX_GLIDE_PEGS || reduceMotion.matches || document.hidden) {
+    placePlanet(orbit, p, peg);
+    p.target = null;
+    return;
+  }
+  const from = p.shown;
+  const start = performance.now();
+  const tick = (now) => {
+    const t = Math.min(1, (now - start) / PLANET_GLIDE_MS);
+    const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+    placePlanet(orbit, p, t === 1 ? peg : from + steps * eased);
+    if (t < 1) p.frame = requestAnimationFrame(tick);
+    else p.target = null;
+  };
+  p.frame = requestAnimationFrame(tick);
 }
 
 // ---------------------------------------------------------------------------
@@ -262,16 +315,21 @@ function drawResearchCosts(options) {
   }
 }
 
+// The little "?" after a research or bonus name. hud.js opens the description
+// bubble when it's clicked (it reads data-info, e.g. 'research:lunar').
+const infoButton = (info, name) =>
+  html('button', { type: 'button', class: 'info-btn', 'data-info': info, 'aria-label': `What does ${name} do?` }, '?');
+
 function drawPanels(container) {
   const bonuses = panel('bonuses', 'Bonuses', BONUSES.length,
-    ...BONUSES.map((b) => html('div', { class: 'panel-row', title: `${b.name}: ${b.text}. Ties: the holder keeps it.` },
-      slot(`bonus:${b.id}`), html('span', { class: 'row-name' }, b.name))));
+    ...BONUSES.map((b) => html('div', { class: 'panel-row' },
+      slot(`bonus:${b.id}`), html('span', { class: 'row-name' }, b.name), infoButton(`bonus:${b.id}`, b.name))));
 
   const research = panel('research', 'Research', RESEARCH.flatMap((t) => t.items).length,
     ...RESEARCH.map(({ tier, items }) =>
       subgroup(`Tier ${tier}`, items.map((r) =>
         html('div', { class: 'panel-row' }, slot(`research:${r.id}`), html('span', { class: 'row-name' }, r.name),
-          html('span', { class: 'cost-icons', 'data-research': r.id }))))));
+          infoButton(`research:${r.id}`, r.name), html('span', { class: 'cost-icons', 'data-research': r.id }))))));
 
   const colonyRow = (orbit) => {
     const slots = COLONIES[orbit.id].map((res, i) => {

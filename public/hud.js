@@ -32,8 +32,9 @@ function svg(tag, attrs = {}, ...children) {
   return node;
 }
 
-// Radiation trefoil: three 60-degree blades around a dot.
-function nukeIcon() {
+// Radiation trefoil: three 60-degree blades around a dot, in a 20x20 box.
+// Used on Secret Nuclear Facilities (the nuke card back is a missile).
+function trefoil() {
   const blade = (deg) => {
     const p = (r, a) => {
       const rad = ((deg + a) * Math.PI) / 180;
@@ -41,8 +42,35 @@ function nukeIcon() {
     };
     return svg('path', { d: `M${p(3.2, -30)} L${p(9, -30)} A9,9 0 0 1 ${p(9, 30)} L${p(3.2, 30)} A3.2,3.2 0 0 0 ${p(3.2, -30)} Z` });
   };
+  return [blade(-90), blade(30), blade(150), svg('circle', { r: 2 })];
+}
+
+// Nuke card back: a streamlined bomb. Drawn nose-down in a 20x20 box (nose
+// at +y), then turned to point up and to the right. A long grey body with a
+// rounded nose and tapered tail, a shine down one side, a gold band behind the
+// nose, a dark trefoil, and swept tail fins in dark grey edged in gold.
+const NUKE_GOLD = '#f2c12e';
+const NUKE_DARK = '#2a2a2e';
+function nukeIcon() {
+  const finStyle = { fill: '#3b3b41', stroke: NUKE_GOLD, 'stroke-width': 0.45, 'stroke-linejoin': 'round' };
   return svg('svg', { viewBox: '-10 -10 20 20', class: 'card-icon' },
-    svg('g', { fill: '#f2c12e' }, blade(-90), blade(30), blade(150), svg('circle', { r: 2 })));
+    svg('g', { transform: 'translate(0.8 -1.3) rotate(-135) translate(0 0.4)' }, // nose up-right, clear of the count badge
+      // Tail cone and swept fins, with the strap that joins the fin tips.
+      svg('rect', { x: -1, y: -8.4, width: 2, height: 3, fill: '#55595f' }),
+      svg('path', { d: 'M-1.2,-4.6 L-4,-8.9 L-4,-9.8 L-0.9,-8 Z', ...finStyle }),
+      svg('path', { d: 'M1.2,-4.6 L4,-8.9 L4,-9.8 L0.9,-8 Z', ...finStyle }),
+      svg('rect', { x: -0.35, y: -9.8, width: 0.7, height: 4.6, fill: '#3b3b41' }),
+      svg('path', { d: 'M-4,-9.35 H4', stroke: NUKE_GOLD, 'stroke-width': 0.5 }),
+      // Body: rounded nose, straight sides, tapering to the tail.
+      svg('path', { d: 'M0,9.2 C2.3,9.2 2.9,6.8 2.9,4.4 L2.9,-1 C2.9,-3.1 2.1,-4.9 1.2,-6 L-1.2,-6 C-2.1,-4.9 -2.9,-3.1 -2.9,-1 L-2.9,4.4 C-2.9,6.8 -2.3,9.2 0,9.2 Z', fill: '#8e949c' }),
+      // Shine down the side that ends up upper-left.
+      svg('path', { d: 'M1.5,6.6 C2.1,5.6 2.2,4.6 2.2,3.6 L2.2,-1.2 C2.2,-2.4 1.9,-3.4 1.4,-4.2', fill: 'none', stroke: '#c9ced4', 'stroke-width': 0.9, 'stroke-linecap': 'round' }),
+      // Gold band behind the nose, between two dark rings.
+      svg('rect', { x: -2.9, y: 4.0, width: 5.8, height: 0.4, fill: NUKE_DARK }),
+      svg('rect', { x: -2.9, y: 4.4, width: 5.8, height: 1.1, fill: NUKE_GOLD }),
+      svg('rect', { x: -2.9, y: 5.5, width: 5.8, height: 0.4, fill: NUKE_DARK }),
+      // Dark trefoil mid-body.
+      svg('g', { transform: 'translate(0 0.9) scale(0.22)', fill: NUKE_DARK }, ...trefoil())));
 }
 
 // A card. `kind` is a resource id, or a card back: 'resource-back', 'espionage', 'nuke'.
@@ -128,8 +156,7 @@ const SPY_ICONS = {
   // A radiation trefoil inside a hexagonal bunker.
   secretNuclear: () => [
     svg('path', { d: 'M0 -17 L14.7 -8.5 L14.7 8.5 L0 17 L-14.7 8.5 L-14.7 -8.5 Z', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linejoin': 'round' }),
-    // Borrow the blades from the nuke card's icon, recoloured to the accent.
-    svg('g', { transform: 'scale(1.15)', fill: 'currentColor' }, ...Array.from(nukeIcon().firstChild.childNodes)),
+    svg('g', { transform: 'scale(1.15)', fill: 'currentColor' }, ...trefoil()),
   ],
 };
 
@@ -711,12 +738,20 @@ function colonyBubble(option) {
     ...priceAndButtons(option, 'Build', { type: 'buildColony', slot: option.slot }));
 }
 
-function researchBubble(option) {
-  const info = researchInfo(option.id);
-  return html('div', { class: 'spy-popover research-popover', role: 'dialog' },
+// Name, tier and what it does: the top of the Buy bubble, and the whole of
+// the "?" bubble.
+function researchDescription(id) {
+  const info = researchInfo(id);
+  return [
     html('div', { class: 'spy-popover-name' }, info.name),
     html('div', { class: 'research-tier' }, `Tier ${info.tier} research · +1 VP`),
     html('p', {}, info.text),
+  ];
+}
+
+function researchBubble(option) {
+  return html('div', { class: 'spy-popover research-popover', role: 'dialog' },
+    ...researchDescription(option.id),
     discountBreakdown(option),
     ...priceAndButtons(option, 'Buy', { type: 'buyResearch', id: option.id }));
 }
@@ -747,6 +782,47 @@ boardPanels.addEventListener('mouseover', (event) => {
 });
 boardPanels.addEventListener('mouseout', (event) => {
   if (event.target.closest('.can-build, .cant-build')) clearRoute();
+});
+// The "?" next to each research and bonus: a read-only description bubble,
+// for anyone at any time. Clicking the same "?" again closes it.
+function infoBubble(info) {
+  const [kind, id] = info.split(':');
+  if (kind === 'research') {
+    return html('div', { class: 'spy-popover research-popover', role: 'dialog' }, ...researchDescription(id), researchCostLines(id));
+  }
+  const bonus = BONUSES.find((b) => b.id === id);
+  return html('div', { class: 'spy-popover research-popover', role: 'dialog' },
+    html('div', { class: 'spy-popover-name' }, bonus.name),
+    html('div', { class: 'research-tier' }, 'Bonus token · +1 VP'),
+    html('p', {}, bonus.text.replace(/\.? \+1 VP$/, '.'), ' On a tie, whoever holds it keeps it.'));
+}
+// One icon per card, like the board's research rows: 2 Water = 2 water icons.
+const costIcons = (amounts) => html('span', { class: 'cost-line-icons' },
+  ...RESOURCE_ORDER.flatMap((r) => Array.from({ length: amounts[r] ?? 0 }, () => resourceIcon(r, 16))));
+
+// The "?" bubble's price, as resource icons: the printed cost, then a red line
+// per research discount you have (X-Large Hadron Collider: − water icon) and
+// what you'd actually pay. Discounts come from the server (actions.buyResearch.discounts).
+function researchCostLines(id) {
+  const base = researchInfo(id).cost;
+  const discounts = (currentGame?.actions?.buyResearch?.discounts ?? [])
+    .filter((d) => Object.keys(d.amounts).some((r) => base[r] > 0));
+  const pay = { ...base };
+  for (const { amounts } of discounts) {
+    for (const [r, n] of Object.entries(amounts)) pay[r] = Math.max(0, (pay[r] ?? 0) - n);
+  }
+  return html('div', { class: 'colony-breakdown' },
+    html('div', { class: 'cost-line' }, 'Cost: ', costIcons(base)),
+    ...discounts.map((d) => html('div', { class: 'cost-line discount-off' }, `${researchInfo(d.research).name}: −`, costIcons(d.amounts))),
+    discounts.length ? html('div', { class: 'cost-line' }, 'You\'d pay: ', costIcons(pay)) : '');
+}
+boardPanels.addEventListener('click', (event) => {
+  const button = event.target.closest('.info-btn');
+  if (!button) return;
+  event.stopPropagation(); // keep the document listener from closing it straight away
+  const wasOpen = openBubble?.anchor === button;
+  closeSpyPopover();
+  if (!wasOpen) showBubble(infoBubble(button.dataset.info), button);
 });
 boardPanels.addEventListener('click', (event) => {
   const slot = event.target.closest('.can-build, .cant-build');
@@ -973,10 +1049,12 @@ function drawPlayerBar(game) {
         nukeCard(me),
         discardPile(me.discard))),
     actionsSection(game.winner !== null ? 'Game over' : myTurn ? 'Actions: your turn' : `Waiting for ${game.players[game.currentSeat].name}`,
-      html('div', { class: 'action-buttons' },
-        buildButton('colony', 'Buy colony', 'colony'), buildButton('research', 'Buy research', 'research'),
-        buySpy, tradeButton(game))),
-    endTurn,
+      // End turn sits beside the grid (not after the section) so it centres on the buttons, not the label.
+      html('div', { class: 'action-row' },
+        html('div', { class: 'action-buttons' },
+          buildButton('colony', 'Buy colony', 'colony'), buildButton('research', 'Buy research', 'research'),
+          buySpy, tradeButton(game)),
+        endTurn)),
   );
 }
 

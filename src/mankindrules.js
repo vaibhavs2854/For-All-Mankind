@@ -1322,7 +1322,9 @@ export function researchOptions(state, seat) {
       slots.push({ slot, id, tier, base, discounts, cost, affordable: !short, reason: short });
     }
   }
-  return { ...canPlaceAny(state, seat, slots, 'research'), slots };
+  // discounts on their own too, for the HUD's "?" bubbles: they still apply
+  // when every research is owned and slots is empty.
+  return { ...canPlaceAny(state, seat, slots, 'research'), slots, discounts: discountsFor(state, seat, 'research') };
 }
 
 // move: { type: 'buyResearch', id: 'lunar' }. Pay the cost to the Bank and
@@ -1904,7 +1906,7 @@ function setupActions() {
   return {
     buyEspionage: { ...no, priceOk: false, yeti: false },
     buildColony: { ...no, slots: [] },
-    buyResearch: { ...no, slots: [] },
+    buyResearch: { ...no, slots: [], discounts: [] },
     trade: { ...no, rate: BANK_TRADE_RATE, partners: [] },
     launchNuke: { ...no, slots: [] },
   };
