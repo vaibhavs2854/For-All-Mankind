@@ -13,6 +13,8 @@ import {
   applyMove,
   expireTrade,
   expireNukeDefense,
+  botStep,
+  botToMove,
   getPlayerView,
   isGameOver,
   IllegalMoveError,
@@ -30,6 +32,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const SHARED_DIR = path.join(ROOT, 'shared');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data', 'rooms');
+// Time between bot actions, so people can follow them on the board and in
+// the log. FAM_BOT_MS overrides it (e.g. 0 for fast testing).
+const BOT_STEP_MS = Number(process.env.FAM_BOT_MS ?? 1000);
 
 // ---------------------------------------------------------------------------
 // Static files
@@ -138,6 +143,7 @@ function loadRooms() {
       if (data.game && !data.game.slots) data.game = null;
       rooms.set(data.code, data);
       syncTimer(data); // something that ran out while we were down ends now
+      scheduleBots(data); // a bot whose turn it was carries on
     } catch (err) {
       console.error(`Skipping unreadable room file ${file}: ${err.message}`);
     }
@@ -183,9 +189,43 @@ function syncTimer(room) {
     timers.delete(room.code);
     room.game = PENDING[pending.kind].expire(room.game, pending.id); // no-op if it already ended
     syncTimer(room);
+    scheduleBots(room); // e.g. a bot's nuke decision ran out: the bot carries on
     saveRoom(room);
     broadcast(room);
   }, Math.max(0, room.deadline.at - Date.now())));
+}
+
+// ---------------------------------------------------------------------------
+// Bot turns
+// When it's a bot's turn, play one step (botStep) every BOT_STEP_MS and send
+// everyone the result, until a person is up, the game ends, or a person has
+// to decide something (a bot's nuke at their Friendship Station). Anything
+// that might hand the turn back to a bot calls scheduleBots again. The bot's
+// progress is in the saved game, so a restart picks up where it left off.
+// ---------------------------------------------------------------------------
+const botTimers = new Map(); // room code -> timeout
+
+function scheduleBots(room) {
+  if (!room.game || !botToMove(room.game)) {
+    clearTimeout(botTimers.get(room.code));
+    botTimers.delete(room.code);
+    return;
+  }
+  if (botTimers.has(room.code)) return; // a step is already on its way
+  botTimers.set(room.code, setTimeout(() => {
+    botTimers.delete(room.code);
+    try {
+      room.game = botStep(room.game);
+    } catch (err) {
+      // A bug in the bot code: log it and stop the bots rather than crash the server.
+      console.error(`Bot step failed in room ${room.code}:`, err);
+      return;
+    }
+    syncTimer(room); // a bot's nuke may now be waiting on someone's decision
+    saveRoom(room);
+    broadcast(room);
+    scheduleBots(room);
+  }, BOT_STEP_MS));
 }
 
 // ---------------------------------------------------------------------------
@@ -252,10 +292,15 @@ function dealNewGame(room) {
   room.game = createInitialState(humans, crypto.randomInt(2 ** 31), {
     randomSeats: true,
     chooseEarth: true, // setup phase: everyone picks an Earth base, Player 4 first
+    botsPlay: true, // bots take real turns (RULES.md §14)...
+    botsPaced: true, // ...one step at a time, from scheduleBots
     testCards: process.env.FAM_TEST_CARDS === '1',
     startResources: DEV ? 100 : 0,
   });
   syncTimer(room);
+  clearTimeout(botTimers.get(room.code)); // anything left over from the old game
+  botTimers.delete(room.code);
+  scheduleBots(room);
   saveRoom(room);
   broadcast(room);
 }
@@ -342,6 +387,7 @@ io.on('connection', (socket) => {
     if (!room.game) throw new UserError('Game has not started');
     room.game = applyMove(room.game, player.id, move); // throws if illegal
     syncTimer(room); // starts or stops a trade offer's / nuke decision's 30 seconds
+    scheduleBots(room); // e.g. you ended your turn and a bot is next
     saveRoom(room);
     broadcast(room);
     return {};

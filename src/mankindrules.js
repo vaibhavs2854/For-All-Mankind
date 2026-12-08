@@ -84,7 +84,9 @@ export const ESPIONAGE_DECK = {
   secretNuclear: 12,
 };
 
-// Same idea as in rules.js: "the player broke a rule" vs "our code has a bug".
+// A dedicated error type lets the server tell two kinds of failure apart:
+//   - IllegalMoveError -> the player did something not allowed; tell them.
+//   - any other error  -> a bug in our code; log it, don't blame the player.
 export class IllegalMoveError extends Error {
   constructor(message) {
     super(message);
@@ -150,6 +152,12 @@ export function shuffle(state, list) {
 // Earth base in reverse order, Player 4 first (chooseEarth). Off: random Earth bases, straight
 // into play. The server sets it; most tests leave it off.
 //
+// options.botsPlay: bots take real turns (RULES.md §14: roll the die and act,
+// see botStep). Off: bots just collect and pass, which most tests rely on.
+// options.botsPaced: with botsPlay, applyMove leaves bot turns to the caller
+// (the server calls botStep about once a second so people can follow along).
+// Off: bot turns run straight away inside the move that hands them the turn.
+//
 // options.randomSeats: shuffle the turn order (see seatOrder). The server
 // always sets it; the tests leave it off so seats are predictable.
 //
@@ -182,6 +190,8 @@ export function createInitialState(humans, seed, options = {}) {
     rng: seed,
     log: [],
   };
+  if (options.botsPlay) state.botsPlay = true;
+  if (options.botsPlay && options.botsPaced) state.botsPaced = true;
 
   // Who sits where (= turn order). undefined = a bot.
   for (const [seat, human] of seatOrder(humans, seed, options.randomSeats).entries()) {
@@ -460,9 +470,8 @@ export function applyMove(state, playerId, move) {
       throw new IllegalMoveError(`Unknown move type: ${move.type}`);
   }
   afterMove(state, next); // monopolies and bonus tokens may have changed
-  runBots(next);
   next.version += 1;
-  return next;
+  return state.botsPaced ? next : runBots(next);
 }
 
 // ---------------------------------------------------------------------------
@@ -508,10 +517,16 @@ function launchNuke(state, seat, move) {
   }
   state.players[seat].nukes -= 1;
   state.bank.nukes += 1; // used either way: it hits, or it's blocked
-  addStat(state, seat, 'nukes', 'launched', 1);
-  const attack = { seat, victim: target.owner, slot: target.slot };
-  if (!target.canBlock) return nukeLands(state, attack);
-  if (state.players[target.owner].is_bot) return nukeBlocked(state, attack);
+  fireNuke(state, { seat, victim: target.owner, slot: target.slot });
+}
+
+// A nuke is on its way (already paid for). It hits, unless the target has
+// Friendship Station and a nuke: a bot always blocks; a person decides
+// (state.nukeAttack, 30 s on the server, see defendNuke / expireNukeDefense).
+function fireNuke(state, attack) {
+  addStat(state, attack.seat, 'nukes', 'launched', 1);
+  if (!canBlockNuke(state, attack.victim)) return nukeLands(state, attack);
+  if (state.players[attack.victim].is_bot) return nukeBlocked(state, attack);
   state.nukeCount = (state.nukeCount ?? 0) + 1;
   state.nukeAttack = { id: state.nukeCount, ...attack };
   addLog(state, { type: 'nukeIncoming', ...attack });
@@ -1455,7 +1470,9 @@ function settleBonuses(state) {
   for (const { id } of BONUSES) {
     const slot = `bonus:${id}`;
     const holder = state.slots[slot];
-    const score = (seat) => BONUS_SCORES[id](state, seat);
+    // Taking a token puts one of your ships on it, so you need one left
+    // (10 on the board is a win anyway). The holder keeps theirs.
+    const score = (seat) => (seat !== holder && shipsLeft(state, seat) === 0 ? null : BONUS_SCORES[id](state, seat));
     let best = null;
     for (const seat of turnOrder(state)) {
       const value = score(seat);
@@ -1502,15 +1519,253 @@ function endTurn(state, seat) {
   }
 }
 
-// Bots take their turns straight away whenever it's a bot's seat, so a human
-// is always the one being waited on. For now a bot turn is just "collect
-// resources and pass"; the dice actions (§14.2) come later.
-// Seat 0 is always human, so this loop always stops.
-function runBots(state) {
-  while (state.phase === 'play' && state.players[state.currentSeat].is_bot) {
-    endTurn(state, state.currentSeat);
-  }
+// ---------------------------------------------------------------------------
+// Bots (RULES.md §14)
+// ---------------------------------------------------------------------------
+// A bot's turn is a queue of small steps in state.botTurn ({ seat, queue }),
+// e.g. ['roll', 'end'] -> roll a 4 -> ['espionage', 'research', 'end'].
+// botStep does one step and returns the new state, so the server can space
+// them out (and a restart resumes mid-turn); runBots does them all at once.
+// With state.botsPlay off (old saves, most tests), a bot turn is just 'end'.
+
+// Is it a bot's turn that botStep should play?
+// (Not while a person is deciding whether to block a bot's nuke.)
+export function botToMove(state) {
+  return state.phase === 'play' && state.players[state.currentSeat].is_bot && !state.nukeAttack;
 }
+
+// Plays one step of the current bot's turn. Returns the same state if it
+// isn't a bot's turn. Settles monopolies, bonus tokens and wins after every
+// step, so a bot can win mid-turn.
+export function botStep(state) {
+  if (!botToMove(state)) return state;
+  const next = structuredClone(state);
+  const seat = next.currentSeat;
+  next.botTurn ??= { seat, queue: next.botsPlay ? ['roll', 'end'] : ['end'] };
+  const step = next.botTurn.queue.shift();
+  BOT_STEPS[step](next, seat);
+  if (step === 'end') delete next.botTurn;
+  afterMove(state, next);
+  if (next.phase !== 'play') delete next.botTurn; // someone won
+  next.version += 1;
+  return next;
+}
+
+// Every bot step until a human is up (or the game ends). For tests, old
+// saves, and games without paced bots.
+export function runBots(state) {
+  while (botToMove(state)) state = botStep(state);
+  return state;
+}
+
+// §14.2: what each die roll queues up (6 = Espionage, then roll again).
+const BOT_ROLLS = { 1: ['espionage'], 2: ['research'], 3: ['colony'], 4: ['espionage', 'research'], 5: ['espionage', 'colony'], 6: ['espionage', 'roll'] };
+
+const BOT_STEPS = {
+  roll: (state, seat) => {
+    const roll = randomInt(state, 6) + 1;
+    addLog(state, { type: 'botRoll', seat, roll });
+    state.botTurn.queue.unshift(...BOT_ROLLS[roll]);
+  },
+  // Rule 1: activate a random usable card; if none, draw one.
+  espionage: (state, seat) => {
+    const player = state.players[seat];
+    const usable = player.espionage.map((card, i) => i)
+      .filter((i) => player.espionage[i].roundGiven < state.round || hasResearch(state, seat, 'executive'));
+    if (usable.length) botActivate(state, seat, usable[randomInt(state, usable.length)]);
+    else botDraw(state, seat);
+  },
+  // Rule 2: research; if none is free, a colony (rule 3).
+  research: (state, seat) => botResearch(state, seat) || botColony(state, seat) || botDraw(state, seat),
+  // Rule 3: a colony; if none is free, research; if none, espionage.
+  colony: (state, seat) => botColony(state, seat) || botResearch(state, seat) || botDraw(state, seat),
+  // Collect and pass, like a human ending their turn.
+  end: (state, seat) => endTurn(state, seat),
+};
+
+// A bot's primary resource is its Earth base's specialty; the secondaries are
+// the other three (in the usual resource order).
+function botResources(state, seat) {
+  const earth = Object.keys(state.slots).find((slot) => isEarthBase(slot) && state.slots[slot] === seat);
+  const primary = earth ? COLONIES.earth[Number(earth.split(':')[2])] : RESOURCE_IDS[0];
+  return [primary, ...RESOURCE_IDS.filter((r) => r !== primary)];
+}
+
+// Rule 3: the colony slot a bot builds on, or null. Inner planets first, then
+// outer from Jupiter out; within each group its primary resource first, then
+// each secondary; within a resource, planets from the sun outwards.
+// onlyOccupied (Stowaway Drones, §14.4): only planets that already have a
+// colony, ignoring the inner/outer order (still primary resource first).
+export function botColonySlot(state, seat, { onlyOccupied = false } = {}) {
+  const order = botResources(state, seat);
+  for (const group of onlyOccupied ? [null] : ['inner', 'outer']) {
+    const planets = ORBITS.filter((o) => (group === null || o.group === group) && COLONIES[o.id]).map((o) => o.id)
+      .filter((p) => !onlyOccupied || COLONIES[p].some((_, i) => state.slots[`colony:${p}:${i}`] !== undefined));
+    for (const resource of order) {
+      for (const planet of planets) {
+        const i = COLONIES[planet].findIndex((r, k) => r === resource && state.slots[`colony:${planet}:${k}`] === undefined);
+        if (i !== -1) return `colony:${planet}:${i}`;
+      }
+    }
+  }
+  return null;
+}
+
+// Rule 2: the first free research, top to bottom, or null.
+export function botResearchId(state) {
+  return RESEARCH.flatMap((t) => t.items).map((r) => r.id).find((id) => state.slots[`research:${id}`] === undefined) ?? null;
+}
+
+// Builds a colony for free (+1 of its resource from the Bank, §14.2 rule 3.4).
+// Returns false if there's nowhere to build (or no ships left).
+function botColony(state, seat, options) {
+  const slot = shipsLeft(state, seat) > 0 ? botColonySlot(state, seat, options) : null;
+  if (!slot) return false;
+  state.slots[slot] = seat;
+  const [, planet, i] = slot.split(':');
+  const gained = moveFromBank(state, seat, { [COLONIES[planet][Number(i)]]: 1 });
+  countAcquired(state, seat, 'botBonus', gained);
+  addLog(state, { type: 'botColony', seat, slot, gained });
+  return true;
+}
+
+function botResearch(state, seat) {
+  const id = shipsLeft(state, seat) > 0 ? botResearchId(state) : null;
+  if (!id) return false;
+  state.slots[`research:${id}`] = seat;
+  addLog(state, { type: 'botResearch', seat, research: id });
+  return true;
+}
+
+// Draws the top espionage card for free; it's usable from next round. Only
+// the count is public. With Executive Privilege (§14.3) it's activated right
+// away (unless autoActivate is false). Returns true if a card was drawn
+// (false: the deck is empty).
+function botDraw(state, seat, { autoActivate = true } = {}) {
+  const card = state.bank.espionage.shift();
+  if (!card) {
+    addLog(state, { type: 'botDrew', seat, empty: true });
+    return false;
+  }
+  const hand = state.players[seat].espionage;
+  hand.push({ type: card.type, roundGiven: state.round });
+  addLog(state, { type: 'botDrew', seat });
+  if (autoActivate && hasResearch(state, seat, 'executive')) botActivate(state, seat, hand.length - 1);
+  return true;
+}
+
+// Activates card `index` from a bot's hand with its bot effect (§14.4):
+// free, logged like a person's activation, then onto the discard pile.
+function botActivate(state, seat, index) {
+  const player = state.players[seat];
+  const [card] = player.espionage.splice(index, 1);
+  const entry = { round: state.round, type: 'activate', seat, card: card.type, paid: {}, bot: true };
+  state.log.push(entry);
+  Object.assign(entry, BOT_EFFECTS[card.type](state, seat));
+  player.discard.push({ ...card, roundUsed: state.round });
+}
+
+// The opponents of `seat`, most VP first; ties in random order.
+function rankedOpponents(state, seat) {
+  return shuffle(state, otherSeats(state, seat)).sort((a, b) => vpOf(state, b) - vpOf(state, a));
+}
+
+// The bot versions of the espionage cards (§14.4). Each returns details for
+// the "activated" log entry. Silver Shield still protects (§14.3).
+const BOT_EFFECTS = {
+  // 1 random resource card from every opponent, bots included.
+  misplacedShipments: (state, seat) => {
+    const from = [];
+    const shielded = otherSeats(state, seat).filter((s) => isShielded(state, s) && totalCards(state.players[s]) > 0);
+    for (const victim of stealableSeats(state, seat)) {
+      const resource = randomResourceIn(state, state.players[victim].resources);
+      if (!resource) continue;
+      state.players[victim].resources[resource] -= 1;
+      state.players[seat].resources[resource] += 1;
+      countAcquired(state, seat, 'stolen', { [resource]: 1 });
+      from.push(victim);
+      addLog(state, { type: 'stoleResource', seat, victim, resource, to: victim }); // the victim learns what
+    }
+    return shielded.length ? { from, shielded } : { from };
+  },
+
+  // Stockpile a nuke (max 1). Already has one: the new one goes straight at
+  // a random colony/research of the leading opponent.
+  secretNuclear: (state, seat) => {
+    if (state.bank.nukes === 0) return { nuke: 'none' };
+    const player = state.players[seat];
+    if (player.nukes < 1) {
+      state.bank.nukes -= 1;
+      player.nukes += 1;
+      return { nuke: 'stockpiled' };
+    }
+    const leader = rankedOpponents(state, seat)[0];
+    const targets = Object.keys(state.slots).filter((slot) =>
+      state.slots[slot] === leader && /^(colony|research):/.test(slot) && !isEarthBase(slot));
+    if (!targets.length) return { nuke: 'noTarget', target: leader };
+    const slot = targets[randomInt(state, targets.length)];
+    // (Taken from the Bank and used at once: the Bank's count doesn't change.)
+    fireNuke(state, { seat, victim: leader, slot });
+    return { nuke: 'fired', target: leader, slot };
+  },
+
+  // 1 of each of its secondary resources, from the Bank.
+  insiderTrading: (state, seat) => {
+    const [, ...secondaries] = botResources(state, seat);
+    const took = moveFromBank(state, seat, Object.fromEntries(secondaries.map((r) => [r, 1])));
+    countAcquired(state, seat, 'insider', took);
+    return { took };
+  },
+
+  // Copy a random card from the biggest discard pile (ties: random). Nothing
+  // to copy: draw. (Reverse Engineering itself can't be copied: it would
+  // just copy again.)
+  reverseEngineering: (state, seat) => {
+    const piles = shuffle(state, otherSeats(state, seat))
+      .map((s) => ({ s, cards: state.players[s].discard.filter((c) => c.type !== 'reverseEngineering') }))
+      .filter((p) => p.cards.length)
+      .sort((a, b) => b.cards.length - a.cards.length);
+    if (!piles.length) {
+      botDraw(state, seat);
+      return { drew: 1 };
+    }
+    const { s, cards } = piles[0];
+    const copy = cards[randomInt(state, cards.length)].type;
+    return { copy, copiedFrom: s, ...BOT_EFFECTS[copy](state, seat) };
+  },
+
+  // Draw 2; activate the second straight away.
+  hackThePlanet: (state, seat) => {
+    const first = botDraw(state, seat);
+    const second = botDraw(state, seat, { autoActivate: false }); // activated just below
+    if (second) botActivate(state, seat, state.players[seat].espionage.length - 1);
+    return { drew: Number(first) + Number(second) };
+  },
+
+  // A colony as in rule 3, only on planets that already have one, ignoring
+  // inner/outer. None free: draw.
+  stowawayDrones: (state, seat) => {
+    if (botColony(state, seat, { onlyOccupied: true })) return {};
+    botDraw(state, seat);
+    return { drew: 1 };
+  },
+
+  // A random espionage card from the leading opponent, or the highest-ranked
+  // one who has a card to steal. Nobody: draw.
+  doubleAgents: (state, seat) => {
+    const target = rankedOpponents(state, seat)
+      .find((s) => !isShielded(state, s) && state.players[s].espionage.length > 0);
+    if (target === undefined) {
+      botDraw(state, seat);
+      return { drew: 1 };
+    }
+    const hand = state.players[target].espionage;
+    const [card] = hand.splice(randomInt(state, hand.length), 1);
+    state.players[seat].espionage.push({ type: card.type, roundGiven: state.round });
+    addLog(state, { type: 'stoleCard', seat, victim: target, card: card.type, to: target });
+    return { target };
+  },
+};
 
 // Pay productionOf(state, seat) from the bank into the player's resources.
 // If the bank runs short, the player gets what's left of that resource, or

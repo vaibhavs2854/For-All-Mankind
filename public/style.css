@@ -593,3 +593,12 @@ span.trade-clock { display: inline-block; padding: 0.1rem 0.45rem; border-radius
 .trade-stepper-label { min-width: 6.5rem; text-align: right; font-size: 0.78rem; font-weight: 600; color: #444; }
 .trade-card-picker { margin: 0.6rem 0 0.2rem; padding: 0.5rem; border-radius: 8px; background: #f5f0fc; }
 .trade-chip.extra { padding: 0 0.35rem; border-radius: 999px; background: #eef0f3; font-size: 0.75rem; }
+
+/* ---------- Bots (hud.js): die roll in the turn banner, roll lines in the log ---------- */
+#turn-banner .bot-roll {
+  margin-left: 0.5rem; padding: 0 0.45rem; border-radius: 6px; background: #fff; color: #1d1f24;
+  font-weight: 800; box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+}
+#turn-banner .bot-roll.fresh { animation: bot-roll-in 0.4s ease-out; }
+@keyframes bot-roll-in { 0% { transform: rotate(-200deg) scale(0.4); opacity: 0; } 100% { transform: none; opacity: 1; } }
+.log li.log-bot { color: #555; }

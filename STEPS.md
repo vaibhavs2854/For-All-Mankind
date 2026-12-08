@@ -52,7 +52,7 @@ playable end to end before adding the actions, cards and bots one at a time.
 
 ---
 
-## 2. Game state model (`src/rules.js` or a new `src/game/`)
+## 2. Game state model (`src/mankindrules.js`)
 - [ ] Design the state shape and write it down at the top of the file
   - [ ] `phase`: setup-earth / setup-planets / playing / finished
   - [ ] `seats`: player id or bot, colour, seat number 1–4
@@ -215,28 +215,31 @@ playable end to end before adding the actions, cards and bots one at a time.
 ---
 
 ## 10. Bots (§14)
-- [ ] Bot turn runner on the server (with a short delay so humans can follow along)
-- [ ] Roll the die and do the action (§14.2)
-  - [ ] 1: Espionage
-  - [ ] 2: Research (first free, top to bottom; else Colony)
-  - [ ] 3: Colony (rule 3)
-  - [ ] 4: Espionage + Research
-  - [ ] 5: Espionage + Colony
-  - [ ] 6: Espionage + roll again
-- [ ] Rule 3 colony choice: inner planets first, primary resource then secondaries;
+- [x] Bot turn runner on the server (with a short delay so humans can follow along)
+- [x] Roll the die and do the action (§14.2)
+  - [x] 1: Espionage
+  - [x] 2: Research (first free, top to bottom; else Colony)
+  - [x] 3: Colony (rule 3)
+  - [x] 4: Espionage + Research
+  - [x] 5: Espionage + Colony
+  - [x] 6: Espionage + roll again
+- [x] Rule 3 colony choice: inner planets first, primary resource then secondaries;
       then outer planets Jupiter → Pluto; fall back to Research, then Espionage
-- [ ] +1 resource of the colony's type whenever a bot builds a colony
-- [ ] Bots never pay; they still collect resources each turn (so they can be stolen from)
-- [ ] Bot espionage effects (§14.4)
-  - [ ] "Misplaced" Shipments
-  - [ ] Secret Nuclear Facilities (max 1 nuke, else fire at the leader)
-  - [ ] Insider Trading
-  - [ ] Reverse Engineering
-  - [ ] Hack the Planet
-  - [ ] Stowaway Drones
-  - [ ] Double Agents
-- [ ] Bot research effects (§14.3): Silver Shield, Friendship Station, Executive Privilege
-- [ ] "Leading opponent" helper (most VP, random tie-break)
+- [x] +1 resource of the colony's type whenever a bot builds a colony
+- [x] Bots never pay; they still collect resources each turn (so they can be stolen from)
+- [x] Bot espionage effects (§14.4)
+  - [x] "Misplaced" Shipments
+  - [x] Secret Nuclear Facilities (max 1 nuke, else fire at the leader)
+  - [x] Insider Trading
+  - [x] Reverse Engineering
+  - [x] Hack the Planet
+  - [x] Stowaway Drones
+  - [x] Double Agents
+- [x] Bot research effects (§14.3): Silver Shield, Friendship Station, Executive Privilege
+- [x] "Leading opponent" helper (most VP, random tie-break)
+- [ ] Later, only if we build a 1-player mode: bots never spend, so with 1 human + 3 bots
+      the Bank runs dry around round 7. Kept as written for now (fine with 2-3 humans).
+      Idea if needed: a bot hand cap (e.g. return cards over 7 to the Bank at end of turn).
 
 ---
 
@@ -244,7 +247,7 @@ playable end to end before adding the actions, cards and bots one at a time.
 - [ ] Replace the Race to 21 rules with the real game in `applyMove`
 - [ ] Define the move list (one `type` per action) and document it
 - [ ] Start-game options from the host: bots on/off, planet setup A/B, who is Player 1
-- [ ] Run bot turns after each human move / on a timer, then broadcast
+- [x] Run bot turns after each human move / on a timer, then broadcast
 - [ ] Log entries written by the rules module (so the log matches what happened)
 - [ ] Saving and loading still works with the bigger state (check after a restart)
 - [ ] Away players: decide what happens when it's their turn (wait, skip, bot takes over?)
@@ -289,6 +292,6 @@ playable end to end before adding the actions, cards and bots one at a time.
   - [ ] Nukes: Earth protected, ship returned, bonuses re-checked
   - [x] Bonus token movement and ties
   - [ ] Win at 10, including mid-trade and bot wins
-  - [ ] Bot decisions with a fixed random seed
-- [ ] A full simulated game with 4 bots runs to a winner without errors
+  - [x] Bot decisions with a fixed random seed
+- [x] A full simulated game (1 passive human + 3 bots) runs to a winner without errors, invariants checked
 - [ ] Manual playtest with friends over the tunnel

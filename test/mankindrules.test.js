@@ -8,6 +8,11 @@ import { ORBITS, COLONIES, RESEARCH } from '../shared/board-data.js';
 
 import {
   createInitialState,
+  botStep,
+  runBots,
+  botToMove,
+  botColonySlot,
+  botResearchId,
   earthOptions,
   BOT_NAMES,
   applyMove,
@@ -2162,5 +2167,385 @@ describe('trading colonies, research, espionage cards and nukes', () => {
     state = applyMove(state, 'p2', accept({ cards: ['insiderTrading'] }));
     state.players[1].espionage = state.players[1].espionage.filter((c) => c.type !== 'insiderTrading'); // gone somehow
     assert.throws(() => applyMove(state, 'p1', confirm(1)), /Bob can't complete it/);
+  });
+});
+
+describe('bots: turn structure, research and colonies (§14.2)', () => {
+  // Alice (seat 0) alone with 3 playing bots. A bot's turn is played step by step.
+  const ALONE = [{ id: 'p1', name: 'Alice' }];
+  const botGame = (seed = SEED, extra = {}) => createInitialState(ALONE, seed, { botsPlay: true, ...extra });
+  const earthOf = (state, seat) => Object.keys(state.slots).find((s) => s.startsWith('colony:earth:') && state.slots[s] === seat);
+  const primaryOf = (state, seat) => COLONIES.earth[Number(earthOf(state, seat).split(':')[2])];
+  // State right after Alice ends her turn, with bot steps NOT run yet.
+  const botUp = (seed) => {
+    const state = applyMove(botGame(seed, { botsPaced: true }), 'p1', endTurn);
+    assert.equal(state.currentSeat, 1);
+    return state;
+  };
+
+  test('paced: ending your turn hands over to the bot without playing it', () => {
+    const state = botUp(SEED);
+    assert.ok(botToMove(state));
+    assert.equal(state.botTurn, undefined);
+    assert.ok(!state.log.some((e) => e.type === 'botRoll'));
+  });
+
+  test('a bot turn: roll, do what the roll says, then collect and pass', () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      let state = botUp(seed);
+      state = botStep(state); // the roll
+      const roll = state.log.at(-1);
+      assert.equal(roll.type, 'botRoll');
+      assert.ok(roll.roll >= 1 && roll.roll <= 6);
+      assert.deepEqual(state.botTurn.queue.at(-1), 'end');
+      let steps = 1;
+      while (state.currentSeat === 1) { state = botStep(state); steps++; assert.ok(steps < 30); }
+      assert.equal(state.botTurn, undefined);
+      assert.ok(state.log.some((e) => e.type === 'collect' && e.seat === 1));
+    }
+  });
+
+  test('runBots plays every bot until a human is up; unpaced games do it inside the move', () => {
+    const paced = runBots(botUp(SEED));
+    assert.equal(paced.currentSeat, 0);
+    assert.equal(paced.round, 2);
+    const unpaced = applyMove(botGame(SEED), 'p1', endTurn);
+    assert.equal(unpaced.currentSeat, 0);
+    assert.ok([1, 2, 3].every((seat) => unpaced.log.some((e) => e.type === 'botRoll' && e.seat === seat)));
+  });
+
+  test('without botsPlay (old saves, most tests) bots just collect and pass', () => {
+    const state = applyMove(createInitialState(ALONE, SEED), 'p1', endTurn);
+    assert.ok(!state.log.some((e) => e.type === 'botRoll'));
+    assert.equal(state.currentSeat, 0);
+  });
+
+  test('rule 3: inner planets first, primary resource first, then secondaries; then outer from Jupiter', () => {
+    const state = botGame();
+    const primary = primaryOf(state, 1);
+    const first = botColonySlot(state, 1);
+    const [, planet, i] = first.split(':');
+    assert.ok(['mercury', 'venus', 'mars'].includes(planet));
+    assert.equal(COLONIES[planet][Number(i)], primary);
+    // Fill every inner colony: the next pick is outer, primary first, Jupiter outwards.
+    for (const p of ['mercury', 'venus', 'mars']) COLONIES[p].forEach((_, k) => { state.slots[`colony:${p}:${k}`] = 0; });
+    const outer = botColonySlot(state, 1);
+    const [, oPlanet, oi] = outer.split(':');
+    assert.equal(COLONIES[oPlanet][Number(oi)], primary);
+    const firstOuterWithPrimary = ['jupiter', 'saturn', 'uranus', 'neptune', 'pluto'].find((p) => COLONIES[p].includes(primary));
+    assert.equal(oPlanet, firstOuterWithPrimary);
+  });
+
+  test('rule 3: secondaries in order when the primary is taken everywhere in the group', () => {
+    const state = botGame();
+    const [primary, second] = [primaryOf(state, 1), RESOURCE_IDS.filter((r) => r !== primaryOf(state, 1))[0]];
+    for (const p of ['mercury', 'venus', 'mars']) {
+      COLONIES[p].forEach((r, k) => { if (r === primary) state.slots[`colony:${p}:${k}`] = 0; });
+    }
+    const slot = botColonySlot(state, 1);
+    const [, planet, i] = slot.split(':');
+    assert.ok(['mercury', 'venus', 'mars'].includes(planet), 'still an inner planet');
+    const innerHasSecond = ['mercury', 'venus', 'mars'].some((p) => COLONIES[p].includes(second));
+    if (innerHasSecond) assert.equal(COLONIES[planet][Number(i)], second);
+  });
+
+  test('rule 2: the first free research, top to bottom', () => {
+    const state = botGame();
+    const all = RESEARCH.flatMap((t) => t.items).map((r) => r.id);
+    assert.equal(botResearchId(state), all[0]);
+    state.slots[`research:${all[0]}`] = 0;
+    state.slots[`research:${all[1]}`] = 0;
+    assert.equal(botResearchId(state), all[2]);
+  });
+
+  test('building is free; a colony also gives the bot 1 of its resource', () => {
+    // Find a seed where the first bot rolls a 3 (colony) on its first roll.
+    for (let seed = 1; seed < 200; seed++) {
+      let state = botStep(botUp(seed));
+      if (state.log.at(-1).roll !== 3) continue;
+      const before = structuredClone(state.players[1].resources);
+      state = botStep(state);
+      const built = state.log.at(-1);
+      assert.equal(built.type, 'botColony');
+      assert.equal(state.slots[built.slot], 1);
+      const [, planet, i] = built.slot.split(':');
+      const resource = COLONIES[planet][Number(i)];
+      assert.equal(state.players[1].resources[resource], before[resource] + 1);
+      assert.equal(state.players[1].stats.acquired.botBonus, 1);
+      return;
+    }
+    assert.fail('no seed rolled a 3');
+  });
+
+  test('a bot can win mid-turn; the game stops there', () => {
+    for (let seed = 1; seed < 200; seed++) {
+      let state = botStep(botUp(seed));
+      if (![2, 3].includes(state.log.at(-1).roll)) continue;
+      for (let k = 0; vpOf(state, 1) < WIN_VP - 1; k++) state.slots[`fake:${k}`] = 1; // bot at 9
+      state = botStep(state);
+      assert.equal(state.winner, 1);
+      assert.equal(state.phase, 'finish');
+      assert.equal(state.botTurn, undefined);
+      assert.equal(botStep(state), state, 'no more bot steps');
+      return;
+    }
+    assert.fail('no seed rolled a 2 or 3');
+  });
+
+  test('a long all-bot run never throws, and someone wins', () => {
+    for (let seed = 1; seed <= 15; seed++) {
+      let state = botGame(seed);
+      for (let turn = 0; turn < 400 && state.winner === null; turn++) state = applyMove(state, 'p1', endTurn);
+      assert.notEqual(state.winner, null, `seed ${seed}: nobody won`);
+      assert.ok(state.players[state.winner].is_bot);
+    }
+  });
+});
+
+describe('bots: espionage cards (§14.4) and research powers (§14.3)', () => {
+  // Alice (0) and Bob (1) are human; seats 2 and 3 are playing bots. Round 2.
+  function game() {
+    let state = createInitialState(HUMANS, SEED, { botsPlay: true });
+    state = applyMove(state, 'p1', endTurn);
+    state = applyMove(state, 'p2', endTurn); // bots play; back to Alice, round 2
+    assert.equal(state.round, 2);
+    return state;
+  }
+  // Seat 2's turn, holding just `type` (usable), about to do one Espionage action.
+  function botHolding(state, type, { seat = 2 } = {}) {
+    state.currentSeat = seat;
+    state.players[seat].espionage = type ? [{ type, roundGiven: 1 }] : [];
+    state.botTurn = { seat, queue: ['espionage', 'end'] };
+    return state;
+  }
+  const activated = (state) => state.log.filter((e) => e.type === 'activate' && e.bot).at(-1);
+  const giveColonies = (state, seat, n) => {
+    const free = Object.keys(COLONIES).filter((p) => p !== 'earth')
+      .flatMap((p) => COLONIES[p].map((_, i) => `colony:${p}:${i}`)).filter((s) => state.slots[s] === undefined);
+    free.slice(0, n).forEach((s) => { state.slots[s] = seat; });
+  };
+  const handSize = (p) => Object.values(p.resources).reduce((a, b) => a + b, 0);
+
+  test('rule 1: activates a usable card (free) and discards it; none usable: draws instead', () => {
+    let state = botStep(botHolding(game(), 'insiderTrading'));
+    assert.equal(activated(state).card, 'insiderTrading');
+    assert.deepEqual(activated(state).paid, {});
+    assert.equal(state.players[2].discard.at(-1).type, 'insiderTrading');
+
+    state = botHolding(game(), 'insiderTrading');
+    state.players[2].espionage[0].roundGiven = state.round; // got it this round: not usable
+    const deck = state.bank.espionage.length;
+    state = botStep(state);
+    assert.equal(state.log.at(-1).type, 'botDrew');
+    assert.equal(state.players[2].espionage.length, 2);
+    assert.equal(state.bank.espionage.length, deck - 1);
+  });
+
+  test('Misplaced Shipments: 1 random card from every opponent with any, bots included; Silver Shield protects', () => {
+    let state = game();
+    state.slots['research:silverShield'] = 1; // Bob is shielded
+    state = botStep(botHolding(state, 'misplacedShipments'));
+    const entry = activated(state);
+    assert.deepEqual(entry.from.sort(), [0, 3]);
+    assert.deepEqual(entry.shielded, [1]);
+    // Only the victim sees which card went.
+    assert.equal(getPlayerView(state, 'p1').log.filter((e) => e.type === 'stoleResource' && e.round === state.round).length, 1);
+  });
+
+  test('Secret Nuclear Facilities: stockpiles 1 nuke; with one already, fires the new one at the leader', () => {
+    let state = game();
+    const bank = state.bank.nukes;
+    state = botStep(botHolding(state, 'secretNuclear'));
+    assert.equal(state.players[2].nukes, 1);
+    assert.equal(state.bank.nukes, bank - 1);
+    assert.equal(activated(state).nuke, 'stockpiled');
+
+    state = game();
+    state.players[2].nukes = 1;
+    state.bank.nukes -= 1;
+    giveColonies(state, 0, 3); // Alice leads
+    const bankBefore = state.bank.nukes;
+    state = botStep(botHolding(state, 'secretNuclear'));
+    const entry = activated(state);
+    assert.equal(entry.nuke, 'fired');
+    assert.equal(entry.target, 0);
+    assert.equal(state.slots[entry.slot], undefined, 'the colony is gone');
+    assert.ok(!entry.slot.startsWith('colony:earth:'));
+    assert.equal(state.players[2].nukes, 1, 'still holding its stockpiled nuke');
+    assert.equal(state.bank.nukes, bankBefore);
+    assert.deepEqual(state.players[2].stats.nukes, { launched: 1, landed: 1 });
+  });
+
+  test('Secret Nuclear Facilities: a leader with only an Earth base has nothing to hit', () => {
+    const state = game();
+    for (const s of Object.keys(state.slots)) if (!s.startsWith('colony:earth:')) delete state.slots[s]; // only Earth bases
+    state.players[2].nukes = 1;
+    state.bank.nukes -= 1;
+    const after = botStep(botHolding(state, 'secretNuclear'));
+    assert.equal(activated(after).nuke, 'noTarget');
+  });
+
+  test('a bot nuke at a person with Friendship Station waits for their choice, then the bot carries on', () => {
+    let state = game();
+    state.players[2].nukes = 1;
+    state.slots['research:friendship'] = 0;
+    state.players[0].nukes = 1;
+    state.bank.nukes -= 2;
+    giveColonies(state, 0, 3);
+    state = botStep(botHolding(state, 'secretNuclear'));
+    assert.equal(state.nukeAttack.seat, 2);
+    assert.equal(state.nukeAttack.victim, 0);
+    assert.equal(botToMove(state), false, 'the bot waits');
+    assert.equal(runBots(state), state, 'runBots doesn\'t spin');
+    state = applyMove(state, 'p1', { type: 'defendNuke', block: true });
+    assert.equal(state.nukeAttack, undefined);
+    assert.ok(state.log.some((e) => e.type === 'nukeBlocked'));
+    state = runBots(state);
+    assert.equal(state.currentSeat, 0, 'the bot finished its turn');
+  });
+
+  test('a bot target with Friendship Station and a nuke always blocks', () => {
+    let state = game();
+    state.players[2].nukes = 1;
+    state.slots['research:friendship'] = 3;
+    state.players[3].nukes = 1;
+    state.bank.nukes -= 2;
+    giveColonies(state, 3, 4); // the other bot leads
+    state = botStep(botHolding(state, 'secretNuclear'));
+    assert.ok(state.log.some((e) => e.type === 'nukeBlocked' && e.victim === 3));
+    assert.equal(state.players[3].nukes, 0);
+  });
+
+  test('Insider Trading: 1 of each of its 3 secondary resources', () => {
+    const state = game();
+    const before = { ...state.players[2].resources };
+    const after = botStep(botHolding(state, 'insiderTrading'));
+    const earth = Object.keys(after.slots).find((s) => s.startsWith('colony:earth:') && after.slots[s] === 2);
+    const primary = COLONIES.earth[Number(earth.split(':')[2])];
+    for (const r of RESOURCE_IDS) assert.equal(after.players[2].resources[r], before[r] + (r === primary ? 0 : 1), r);
+  });
+
+  test('Reverse Engineering: copies a card from the biggest discard pile; nothing to copy: draws', () => {
+    let state = game();
+    state.players[0].discard = [{ type: 'insiderTrading', roundGiven: 0, roundUsed: 1 }, { type: 'insiderTrading', roundGiven: 0, roundUsed: 1 }];
+    state.players[1].discard = [{ type: 'doubleAgents', roundGiven: 0, roundUsed: 1 }];
+    const before = handSize(state.players[2]);
+    state = botStep(botHolding(state, 'reverseEngineering'));
+    assert.equal(activated(state).copy, 'insiderTrading');
+    assert.equal(activated(state).copiedFrom, 0);
+    assert.equal(handSize(state.players[2]), before + 3);
+    assert.equal(state.players[0].discard.length, 2, 'the copied card stays put');
+
+    state = botStep(botHolding(game(), 'reverseEngineering'));
+    assert.equal(activated(state).drew, 1);
+  });
+
+  test('Hack the Planet: draws 2 and activates the second', () => {
+    const state = game();
+    const deck = state.bank.espionage.map((c) => c.type);
+    const after = botStep(botHolding(state, 'hackThePlanet'));
+    assert.equal(activated(after).card !== undefined, true);
+    const hack = after.log.find((e) => e.type === 'activate' && e.card === 'hackThePlanet');
+    assert.equal(hack.drew, 2);
+    assert.equal(after.players[2].espionage[0].type, deck[0], 'keeps the first'); // (the second's effect may draw more)
+    assert.ok(after.players[2].discard.some((c) => c.type === deck[1]), 'used the second');
+  });
+
+  test('Stowaway Drones: only planets that already have a colony, ignoring inner/outer', () => {
+    let state = game();
+    for (const s of Object.keys(state.slots)) if (/^colony:(?!earth)/.test(s)) delete state.slots[s];
+    state.slots['colony:pluto:0'] = 0; // the only occupied planet besides Earth (full)
+    state = botStep(botHolding(state, 'stowawayDrones'));
+    const built = state.log.find((e) => e.type === 'botColony' && e.round === state.round && e.seat === 2);
+    assert.ok(built.slot.startsWith('colony:pluto:'), built.slot);
+
+    state = game();
+    for (const s of Object.keys(state.slots)) if (/^colony:(?!earth)/.test(s)) delete state.slots[s];
+    state = botStep(botHolding(state, 'stowawayDrones')); // nowhere occupied with room: draws
+    assert.equal(activated(state).drew, 1);
+  });
+
+  test('Double Agents: steals from the leader, or the highest-ranked opponent with a stealable card; none: draws', () => {
+    let state = game();
+    giveColonies(state, 0, 3); // Alice leads
+    state.players[0].espionage = [{ type: 'doubleAgents', roundGiven: 1 }];
+    state = botStep(botHolding(state, 'doubleAgents'));
+    assert.equal(activated(state).target, 0);
+    assert.equal(state.players[0].espionage.length, 0);
+
+    state = game();
+    giveColonies(state, 0, 3);
+    state.slots['research:silverShield'] = 0; // the leader is shielded
+    state.players[0].espionage = [{ type: 'doubleAgents', roundGiven: 1 }];
+    state.players[1].espionage = [{ type: 'insiderTrading', roundGiven: 1 }];
+    state.players[3].espionage = [];
+    state = botStep(botHolding(state, 'doubleAgents'));
+    assert.equal(activated(state).target, 1);
+
+    state = game();
+    for (const p of state.players) p.espionage = [];
+    state = botStep(botHolding(state, 'doubleAgents'));
+    assert.equal(activated(state).drew, 1);
+  });
+
+  test('Executive Privilege: a card the bot draws is activated straight away', () => {
+    let state = game();
+    state.slots['research:executive'] = 2;
+    state = botHolding(state, null); // nothing in hand: rule 1 draws
+    const top = state.bank.espionage[0].type;
+    state = botStep(state);
+    assert.ok(state.log.some((e) => e.type === 'activate' && e.bot && e.card === top && e.seat === 2));
+    assert.ok(state.players[2].discard.some((c) => c.type === top));
+  });
+});
+
+describe('bots: simulated games (step 3)', () => {
+  // Alice plays passively (ends her turn; if a bot nukes her, she blocks
+  // when she can on even rounds and lets it hit on odd ones). Bots play by
+  // §14 with their real card effects. After every move, nothing may break.
+  const deckSize = Object.values(ESPIONAGE_DECK).reduce((a, b) => a + b, 0);
+  function assertInvariants(state, where) {
+    assertResourcesConserved(state);
+    const nukes = state.bank.nukes + state.players.reduce((sum, p) => sum + p.nukes, 0);
+    assert.equal(nukes, BANK_NUKES_START, `${where}: nukes not conserved`);
+    const cards = state.bank.espionage.length + state.players.reduce((sum, p) => sum + p.espionage.length + p.discard.length, 0);
+    assert.equal(cards, deckSize, `${where}: espionage cards not conserved`);
+    for (const [seat, p] of state.players.entries()) {
+      assert.ok(RESOURCE_IDS.every((r) => p.resources[r] >= 0), `${where}: negative hand`);
+      assert.ok(p.nukes >= 0 && p.nukes <= (p.is_bot ? 1 : BANK_NUKES_START), `${where}: seat ${seat} has ${p.nukes} nukes`);
+      assert.ok(vpOf(state, seat) <= SHIPS_PER_PLAYER, `${where}: more than 10 ships`);
+    }
+    if (state.winner !== null) assert.ok(vpOf(state, state.winner) >= WIN_VP);
+  }
+
+  test('30 seeded games against 3 bots: invariants hold after every move, and a bot wins', () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      let state = createInitialState([{ id: 'p1', name: 'Alice' }], seed, { botsPlay: true });
+      state.slots['research:friendship'] = 0; // so bot nukes sometimes ask Alice
+      let moves = 0;
+      while (state.winner === null) {
+        assert.ok(++moves < 2000, `seed ${seed}: game didn't end`);
+        const move = state.nukeAttack
+          ? { type: 'defendNuke', block: state.round % 2 === 0 && state.players[0].nukes > 0 }
+          : endTurn;
+        state = runBots(applyMove(state, 'p1', move));
+        assertInvariants(state, `seed ${seed}, move ${moves}`);
+      }
+      assert.ok(state.players[state.winner].is_bot);
+    }
+  });
+});
+
+describe('bonus tokens need a free ship', () => {
+  test('building your 10th ship while earning a token: you win at 10, no 11th ship', () => {
+    const state = createInitialState(HUMANS, SEED);
+    const me = state.players[0];
+    for (const r of RESOURCE_IDS) { state.bank.resources[r] -= 30 - me.resources[r]; me.resources[r] = 30; }
+    for (let i = 0; vpOf(state, 0) < WIN_VP - 1; i++) state.slots[`fake:${i}`] = 0; // 9 ships
+    const outer = colonyOptions(state, 0).slots.find((o) => o.affordable && ['jupiter', 'saturn', 'uranus', 'neptune', 'pluto'].includes(o.planet));
+    const after = applyMove(state, 'p1', { type: 'buildColony', slot: outer.slot }); // would earn Farthest Out
+    assert.equal(after.winner, 0);
+    assert.equal(vpOf(after, 0), WIN_VP);
+    assert.notEqual(after.slots['bonus:farthestOut'], 0);
   });
 });

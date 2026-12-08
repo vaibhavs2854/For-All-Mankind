@@ -795,8 +795,21 @@ function slotName(slot) {
 
 const cardName = (type) => ESPIONAGE_CARDS[type]?.name ?? type;
 
+// What each bot die roll does (RULES.md §14.2), for the log and the banner.
+const BOT_ROLL_NAMES = { 1: 'Espionage', 2: 'Research', 3: 'Colony', 4: 'Espionage + Research', 5: 'Espionage + Colony', 6: 'Espionage + roll again' };
+
 // The extra words after "activated X": what the card actually did.
 function effectDetails(game, entry) {
+  // Bot effects (§14.4) first: their entries can also carry target/slot.
+  if (entry.copiedFrom !== undefined && !entry.copyDone) {
+    return [' from ', playerName(game, entry.copiedFrom), '\'s discard pile', ...effectDetails(game, { ...entry, copiedFrom: undefined, copyDone: true })];
+  }
+  if (entry.nuke === 'stockpiled') return [' and stockpiled a nuke'];
+  if (entry.nuke === 'none') return [' but the Bank has no nukes left'];
+  if (entry.nuke === 'noTarget') return [' but ', playerName(game, entry.target), ' had nothing to hit'];
+  if (entry.nuke === 'fired') return [' and fired a nuke at ', playerName(game, entry.target), `'s ${slotName(entry.slot)}`];
+  if (entry.drew !== undefined && entry.card === 'hackThePlanet') return [` and drew ${entry.drew} card${entry.drew === 1 ? '' : 's'}, using the second`];
+  if (entry.drew !== undefined) return [entry.drew ? ' but had nothing to do, so drew a card' : ' but had nothing to do, and the deck is empty'];
   if (entry.took) return [` and took ${formatResources(entry.took)} from the Bank`];
   if (entry.borrowed) return [` and borrowed ${entry.borrowed.map((id) => researchInfo(id)?.name ?? id).join(', ')} for the rest of the turn`];
   if (entry.from) {
@@ -820,7 +833,12 @@ function logItem(game, entry) {
     case 'collect': return html('li', {}, who(), ` collected ${formatResources(entry.gained)}`);
     case 'activate': return html('li', {}, who(), ` activated ${cardName(entry.card)}`,
       entry.copy ? `, copying ${cardName(entry.copy)}` : '',
-      ` (paid ${formatResources(entry.paid)})`, ...effectDetails(game, entry));
+      entry.bot ? '' : ` (paid ${formatResources(entry.paid)})`, ...effectDetails(game, entry));
+    case 'botRoll': return html('li', { class: 'log-bot' }, who(), ` rolled 🎲 ${entry.roll}: ${BOT_ROLL_NAMES[entry.roll]}`);
+    case 'botColony': return html('li', {}, who(), ` built a colony on ${slotName(entry.slot)}`,
+      Object.values(entry.gained ?? {}).some((n) => n) ? ` (+${formatResources(entry.gained)})` : '');
+    case 'botResearch': return html('li', {}, who(), ` took ${researchInfo(entry.research)?.name ?? entry.research}`);
+    case 'botDrew': return html('li', {}, who(), entry.empty ? ' tried to draw an espionage card, but the deck is empty' : ' drew an espionage card');
     case 'stoleResource': return entry.seat === game.you
       ? html('li', { class: 'log-private' }, `You took 1 ${RESOURCES[entry.resource].label} from `, playerName(game, entry.victim))
       : html('li', { class: 'log-private' }, who(), ` took 1 ${RESOURCES[entry.resource].label} from you`);
@@ -1026,6 +1044,18 @@ function drawSetupPrompt(game) {
       : `You pick ${ahead === 1 ? 'next' : `after ${ahead} more players`}.`)));
 }
 
+// The current bot's most recent roll this turn (since the last collection):
+// { roll, at } (at = its log index), or null.
+function lastBotRoll(game) {
+  for (let i = game.log.length - 1; i >= 0; i--) {
+    const e = game.log[i];
+    if (e.type === 'collect' || e.type === 'roundStart' || e.type === 'setupDone') return null;
+    if (e.type === 'botRoll' && e.seat === game.currentSeat) return { roll: e.roll, at: i };
+  }
+  return null;
+}
+let lastRollShown = null; // log index of the roll the banner last showed (spin only new ones)
+
 function drawTurnBanner(game) {
   const banner = document.getElementById('turn-banner');
   if (game.winner !== null) {
@@ -1040,6 +1070,12 @@ function drawTurnBanner(game) {
   banner.textContent = game.phase === 'setup'
     ? `Setup · ${mine ? 'Pick a starting colony' : `${current.name} is picking`}`
     : `Round ${game.round} · ${mine ? 'Your turn' : `${current.name}'s turn`}`;
+  // A bot mid-turn: its latest die roll, e.g. "🎲 4 · Espionage + Research".
+  const roll = current.is_bot && game.botTurn ? lastBotRoll(game) : null;
+  if (roll) {
+    banner.append(html('span', { class: `bot-roll${roll.at !== lastRollShown ? ' fresh' : ''}`, title: BOT_ROLL_NAMES[roll.roll] }, `🎲 ${roll.roll}`));
+    lastRollShown = roll.at;
+  }
   banner.style.setProperty('--player', current.color);
   banner.classList.toggle('mine', mine);
 }
@@ -1166,7 +1202,7 @@ function finalScores(game) {
 
 // Stats the server counted by source, e.g. acquired { start: 5, collected: 40 }.
 // The cell shows the total; hovering shows the breakdown.
-const ACQUIRED_LABELS = { start: 'Starting hand', collected: 'Collected', stolen: 'Stolen', insider: 'Insider Trading', traded: 'Traded for' };
+const ACQUIRED_LABELS = { start: 'Starting hand', collected: 'Collected', stolen: 'Stolen', insider: 'Insider Trading', traded: 'Traded for', botBonus: 'Colony bonus (bot)' };
 const USED_LABELS = { colonies: 'Colonies', research: 'Research', buyEspionage: 'Buying espionage', activate: 'Activating espionage', traded: 'Traded away' };
 
 const NUKE_LABELS = { hit: 'Hit', blocked: 'Blocked' };
@@ -1256,7 +1292,7 @@ function playLogAnimations(game) {
   seenLogLength = game.log.length;
   let wait = 0; // each player's collection flies after the previous one
   for (const entry of fresh) {
-    if ((entry.type === 'collect' || entry.type === 'earth') && Object.values(entry.gained ?? {}).some((n) => n > 0)) {
+    if (['collect', 'earth', 'botColony'].includes(entry.type) && Object.values(entry.gained ?? {}).some((n) => n > 0)) {
       dealResources(game, entry.seat, entry.gained, wait);
       wait += 550;
     }

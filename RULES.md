@@ -544,6 +544,16 @@ empty seats.
   - **Executive Privilege:** whenever it **draws** an Espionage Card, it **activates it right
     away**.
 
+How we run bots online (the rules don't cover these):
+
+- On a roll of 1, a bot activates a **random** card it can use (held a full round, or any card
+  with Executive Privilege). Cards it draws stay secret until it uses them.
+- **Superspy Academy:** a bot just draws one card as normal.
+- If a bot's nuke heads for a player with Friendship Station and a nuke, the bot's turn pauses
+  while that player decides (30 seconds), then carries on.
+- A bot's secondary Resources go in the usual order (Iron, Oxygen, Water, Fuel), skipping its
+  primary.
+
 ### 14.4 Bot Espionage Cards
 
 Bots use these effects instead of the human ones:
