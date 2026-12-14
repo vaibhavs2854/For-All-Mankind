@@ -6,14 +6,13 @@
 // board and HUD drawing code. `io` is still a global from socket.io.js.
 
 import { renderBoardState } from './board.js';
-import { renderHud } from './hud.js';
+import { renderHud, careerText } from './hud.js';
 
 const socket = io(); // connects to the same host that served the page; auto-reconnects
 const $ = (id) => document.getElementById(id);
 
 // One token per room, so being in two rooms at once doesn't clash.
 const tokenKey = (code) => `fam:token:${code}`;
-
 let roomCode = codeFromUrl(); // the room we're in (or trying to rejoin)
 let view = null; // last room_state received from the server
 
@@ -118,6 +117,11 @@ function render() {
       sendMove,
       // For the game over screen: only the host can deal a new game.
       host: { isYou: hostId === you, name: players.find((p) => p.id === hostId)?.name ?? 'the host' },
+      // Each person's rating by player id, for the sidebar. Bots have none.
+      ratings: Object.fromEntries(players.filter((p) => p.elo !== null).map((p) => [p.id, p.elo])),
+      // How the finished game changed each person's rating (null until it's over).
+      gameRating: view.rating,
+      careers: Object.fromEntries(players.filter((p) => p.career).map((p) => [p.id, p.career])),
       playAgain: () => socket.emit('start_game', {}, (res) => res.ok || showError(res.error)),
     });
   }
@@ -131,6 +135,13 @@ function render() {
       const li = document.createElement('li');
       li.textContent =
         p.name + (p.id === you ? ' (you)' : '') + (p.id === hostId ? ' ★ host' : '') + (p.connected ? '' : ' · away');
+      if (p.elo !== null) {
+        const elo = document.createElement('span');
+        elo.className = 'elo';
+        elo.title = careerText(p.name, p.elo, p.career); // lifetime record on hover
+        elo.textContent = p.elo;
+        li.append(' ', elo);
+      }
       li.classList.toggle('away', !p.connected);
       return li;
     }),

@@ -295,3 +295,22 @@ playable end to end before adding the actions, cards and bots one at a time.
   - [x] Bot decisions with a fixed random seed
 - [x] A full simulated game (1 passive human + 3 bots) runs to a winner without errors, invariants checked
 - [ ] Manual playtest with friends over the tunnel
+
+## 14. Users and ratings (Elo)
+- [x] Users: your name is your user (case and extra spaces ignored), saved
+  on the server in `data/users.json` with rating (start 1000). Works from any
+  browser, incognito too. No password (friends only). One name never gets two
+  seats in a room; typing your name gets your seat back. Rating shown next to
+  each name.
+- [x] Pure `rateGame(players)` + `placesFrom(scores)` in `src/elo.js`
+  (pairwise Elo, K = 32, K = 48 for the first 10 games, change divided by
+  N − 1) + unit tests in `test/elo.test.js`
+- [x] Rate each finished game once (`room.rating`, saved with the room, is
+  the result and the "already rated" flag; cleared by a new deal). Bots count
+  as a fixed 1000 and never change. Users also get games/wins counts. Game
+  over screen shows old → new (±change).
+- [x] Career stats on the user (`career`: VP, colonies, research, bonus
+  tokens, resources acquired/used, espionage cards by type, nukes), added up
+  from `gameSummary` with `addCareer` when a game is rated. Not part of the
+  rating. Shown on hover over a rating badge.
+- [ ] When moving to Render: users.json needs a database or a persistent disk

@@ -60,6 +60,32 @@ export function pegPoint(orbitId, peg) {
 export const RULER_UNIT = 113.59;
 export const RULER_MAX = 5; // the Ruler's scale stops at 5; anything longer counts as 5
 
+// The exact distance between two planets in drawing units, before rounding.
+// planets = orbit id -> peg (the game's state.planets).
+export function straightLine(planets, from, to) {
+  const [x1, y1] = pegPoint(from, planets[from]);
+  const [x2, y2] = pegPoint(to, planets[to]);
+  return Math.hypot(x2 - x1, y2 - y1);
+}
+
+// Ruler distance between two planets where they are right now: the straight
+// line, in Ruler units, rounded UP (a partial unit counts as a whole one) and
+// capped at RULER_MAX. Different planets are always at least 1 apart.
+// Shared so the rules and the board's measuring tool can't disagree.
+export function rulerDistance(planets, from, to) {
+  if (from === to) return 0;
+  // The tiny tolerance stops 1.0000000001 (float noise) rounding up to 2.
+  const units = Math.ceil(straightLine(planets, from, to) / RULER_UNIT - 1e-9);
+  return Math.min(RULER_MAX, Math.max(1, units));
+}
+
+export const isOuter = (planet) => ORBITS.find((o) => o.id === planet).group === 'outer';
+
+// FUEL per Ruler unit: 1 between Inner Planets, 2 to or from an Outer one.
+export function fuelRate(from, to) {
+  return isOuter(from) || isOuter(to) ? 2 : 1;
+}
+
 // The speckled band between Mars and Jupiter. No pegs or orbit lines.
 export const ASTEROID_BELT = { rIn: 292, rOut: 362 };
 

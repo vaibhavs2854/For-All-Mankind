@@ -54,7 +54,7 @@
 
 import {
   RESOURCES, ORBITS, COLONIES, PLAYER_COLORS, ESPIONAGE_CARDS, ESPIONAGE_PRICE, COLONY_BASE_COST,
-  pegPoint, RULER_UNIT, RULER_MAX, RESEARCH, researchInfo, BONUSES,
+  RESEARCH, researchInfo, BONUSES, rulerDistance, fuelRate, isOuter, straightLine,
 } from '../shared/board-data.js';
 import { bankTradeProblem, BANK_TRADE_RATE, SHIPPING_TRADE_RATE } from '../shared/trade.js';
 
@@ -675,7 +675,9 @@ function offerTrade(state, seat, move) {
   state.tradeCount = (state.tradeCount ?? 0) + 1;
   state.trade = { id: state.tradeCount, from: seat, to: to.sort(), give, get, responses: {} };
   // (`offeredTo`, not `to`: in the log, `to` means "only this player sees it".)
-  addLog(state, { type: 'tradeOffer', seat, offeredTo: state.trade.to, give, get });
+  // Named espionage cards: only the offerer and the players it went to see
+  // which (they need to, to decide); everyone else sees how many (seenBy).
+  addLog(state, { type: 'tradeOffer', seat, offeredTo: state.trade.to, give, get, ...seenBy(give, [seat, ...state.trade.to]) });
 }
 
 // Can `seat` accept the open offer? null if it wasn't sent to them (or they
@@ -737,7 +739,7 @@ function confirmTrade(state, seat, move) {
   countAcquired(state, seat, 'traded', trade.get);
   countUsed(state, seat, 'traded', trade.give);
   countUsed(state, partner, 'traded', trade.get);
-  addLog(state, { type: 'trade', seat, with: partner, give: trade.give, get: trade.get });
+  addLog(state, { type: 'trade', seat, with: partner, give: trade.give, get: trade.get, ...seenBy(trade.give, [seat, partner]) });
   // Which cards the partner handed over: only the two of them see that.
   if (fromPartner.espionage?.length) {
     for (const to of [seat, partner]) addLog(state, { type: 'tradeCards', seat: partner, with: seat, cards: fromPartner.espionage, to });
@@ -746,6 +748,28 @@ function confirmTrade(state, seat, move) {
 }
 
 // --- Trade bundles -----------------------------------------------------------
+
+// Hidden info in trades: an offer's `give.espionage` names the cards. A log
+// entry or open offer that has them gets seenBy: [seats]; getPlayerView shows
+// everyone else only how many (hideCards). Partner's picked cards are
+// already private (the `tradeCards` entries, `to` each of the two).
+function seenBy(give, seats) {
+  return give.espionage?.length ? { seenBy: [...new Set(seats)].sort() } : {};
+}
+
+// { iron: 1, espionage: ['doubleAgents'] } -> { iron: 1, hiddenEspionage: 1 }
+function hideCards(bundle) {
+  if (!Array.isArray(bundle?.espionage)) return bundle;
+  const { espionage, ...rest } = bundle;
+  return { ...rest, hiddenEspionage: espionage.length };
+}
+
+// A log entry as `you` see it: the card names blanked unless you're in seenBy.
+function logEntryFor(entry, you) {
+  const { seenBy: seats, ...shown } = entry;
+  if (!seats || seats.includes(you)) return shown;
+  return { ...shown, give: hideCards(shown.give) };
+}
 
 // Validates a bundle from a player (see the Trading comment above).
 // side 'give': espionage is a list of card types; 'get': a count.
@@ -1148,29 +1172,9 @@ function keepEspionage(state, seat, move) {
 // Colonies (RULES.md §6)
 // ---------------------------------------------------------------------------
 
-// Ruler distance between two planets where they are right now: the straight
-// line, in Ruler units, rounded UP (a partial unit counts as a whole one) and
-// capped at RULER_MAX. Different planets are always at least 1 apart.
-export function rulerDistance(state, from, to) {
-  if (from === to) return 0;
-  // The tiny tolerance stops 1.0000000001 (float noise) rounding up to 2.
-  const units = Math.ceil(straightLine(state, from, to) / RULER_UNIT - 1e-9);
-  return Math.min(RULER_MAX, Math.max(1, units));
-}
-
-// The exact distance between two planets in drawing units, before rounding.
-function straightLine(state, from, to) {
-  const [x1, y1] = pegPoint(from, state.planets[from]);
-  const [x2, y2] = pegPoint(to, state.planets[to]);
-  return Math.hypot(x2 - x1, y2 - y1);
-}
-
-const isOuter = (planet) => ORBITS.find((o) => o.id === planet).group === 'outer';
-
-// FUEL per Ruler unit: 1 between Inner Planets, 2 to or from an Outer one.
-export function fuelRate(from, to) {
-  return isOuter(from) || isOuter(to) ? 2 : 1;
-}
+// Ruler distances and fuel rates live in shared/board-data.js (the board's
+// measuring tool uses them too); re-exported here for the rules' callers.
+export { rulerDistance, fuelRate };
 
 // Planets `seat` has a ship on, so can measure fuel from (Earth base included).
 function launchPlanets(state, seat) {
@@ -1186,9 +1190,9 @@ function launchPlanets(state, seat) {
 function cheapestRoute(state, seat, planet) {
   let best = null;
   for (const from of launchPlanets(state, seat)) {
-    const distance = rulerDistance(state, from, planet);
+    const distance = rulerDistance(state.planets, from, planet);
     const rate = fuelRate(from, planet);
-    const route = { from, distance, rate, fuel: distance * rate, length: straightLine(state, from, planet) };
+    const route = { from, distance, rate, fuel: distance * rate, length: straightLine(state.planets, from, planet) };
     if (!best || route.fuel < best.fuel || (route.fuel === best.fuel && route.length < best.length)) best = route;
   }
   const { length, ...result } = best;
@@ -1824,6 +1828,27 @@ export function vpOf(state, seat) {
   return ownedBy(state, seat).length;
 }
 
+// One player's numbers from a (finished) game, for their career totals
+// (server.js adds them up with users.js addCareer). Board counts are what
+// they held at the end; acquired/used/nukes are the stats counted during
+// play; spied = espionage cards activated, by type (their discard pile).
+export function gameSummary(state, seat) {
+  const player = state.players[seat];
+  const owned = ownedBy(state, seat);
+  const spied = {};
+  for (const card of player.discard ?? []) spied[card.type] = (spied[card.type] ?? 0) + 1;
+  return {
+    vp: owned.length,
+    colonies: owned.filter((s) => s.startsWith('colony:')).length,
+    research: owned.filter((s) => s.startsWith('research:')).length,
+    bonusTokens: owned.filter((s) => s.startsWith('bonus:')).length,
+    acquired: { ...player.stats?.acquired },
+    used: { ...player.stats?.used },
+    spied,
+    nukes: { ...player.stats?.nukes },
+  };
+}
+
 export function shipsLeft(state, seat) {
   return SHIPS_PER_PLAYER - vpOf(state, seat);
 }
@@ -1897,6 +1922,8 @@ function blockWhileLocked(state, actions) {
 function tradeView(trade, you) {
   if (!trade) return trade;
   const { chosen, ...shown } = trade;
+  // Players the offer didn't go to see how many cards, not which.
+  if (shown.from !== you && !shown.to.includes(you)) shown.give = hideCards(shown.give);
   return chosen?.[you] ? { ...shown, yourCards: chosen[you] } : shown;
 }
 
@@ -1961,7 +1988,7 @@ export function getPlayerView(state, playerId) {
       // Only for the player whose slot a nuke is heading for.
       defendNuke: state.nukeAttack?.victim === you ? { canBlock: canBlockNuke(state, you) } : null,
     },
-    log: rest.log.filter((entry) => entry.to === undefined || entry.to === you),
+    log: rest.log.filter((entry) => entry.to === undefined || entry.to === you).map((entry) => logEntryFor(entry, you)),
     // Which espionage cards each accepter picked stays secret (yours only).
     trade: tradeView(rest.trade, you),
   };

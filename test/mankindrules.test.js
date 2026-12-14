@@ -21,6 +21,7 @@ import {
   hasMonopoly,
   monopolies,
   vpOf,
+  gameSummary,
   shipsLeft,
   totalCards,
   canActivate,
@@ -956,26 +957,26 @@ describe('colonies', () => {
 
   describe('rulerDistance', () => {
     test('the calibration holes (Venus 295°, Earth 329.5°) are 1 unit apart', () => {
-      assert.equal(rulerDistance(setup(), 'venus', 'earth'), 1);
+      assert.equal(rulerDistance(setup().planets, 'venus', 'earth'), 1);
     });
 
     test('a partial unit rounds up', () => {
       const state = setup();
       state.planets.venus = 3; // 223°: about 2.3 units from Earth's 329.5° hole
-      assert.equal(rulerDistance(state, 'venus', 'earth'), 3);
+      assert.equal(rulerDistance(state.planets, 'venus', 'earth'), 3);
     });
 
     test('never more than 5, and 0 to the same planet', () => {
       const state = setup();
       state.planets.pluto = 20; // opposite side of the sun from Earth
-      assert.equal(rulerDistance(state, 'earth', 'pluto'), 5);
-      assert.equal(rulerDistance(state, 'earth', 'earth'), 0);
+      assert.equal(rulerDistance(state.planets, 'earth', 'pluto'), 5);
+      assert.equal(rulerDistance(state.planets, 'earth', 'earth'), 0);
     });
 
     test('is the same both ways', () => {
       const state = setup();
       for (const a of ORBITS) for (const b of ORBITS) {
-        assert.equal(rulerDistance(state, a.id, b.id), rulerDistance(state, b.id, a.id));
+        assert.equal(rulerDistance(state.planets, a.id, b.id), rulerDistance(state.planets, b.id, a.id));
       }
     });
   });
@@ -1003,7 +1004,7 @@ describe('colonies', () => {
       const state = setup();
       const jupiter = optionFor(state, 'colony:jupiter:0');
       assert.equal(jupiter.rate, 2);
-      assert.equal(jupiter.fuel, 2 * rulerDistance(state, 'earth', 'jupiter'));
+      assert.equal(jupiter.fuel, 2 * rulerDistance(state.planets, 'earth', 'jupiter'));
     });
 
     test('no fuel on a planet where you already have a colony', () => {
@@ -1017,12 +1018,12 @@ describe('colonies', () => {
     test('measures from whichever of your planets is cheapest', () => {
       const state = setup();
       state.planets.pluto = 20;
-      assert.equal(rulerDistance(state, 'earth', 'pluto'), 5); // 10 fuel from Earth
+      assert.equal(rulerDistance(state.planets, 'earth', 'pluto'), 5); // 10 fuel from Earth
       state.planets.neptune = 16; // 188°, right next to Pluto's 183°
       state.slots['colony:neptune:0'] = 0;
       const pluto = optionFor(state, 'colony:pluto:0');
       assert.equal(pluto.from, 'neptune');
-      assert.equal(pluto.fuel, 2 * rulerDistance(state, 'neptune', 'pluto'));
+      assert.equal(pluto.fuel, 2 * rulerDistance(state.planets, 'neptune', 'pluto'));
       assert.ok(pluto.fuel < 10);
     });
 
@@ -1036,7 +1037,7 @@ describe('colonies', () => {
       const pluto = optionFor(state, 'colony:pluto:0');
       assert.equal(pluto.from, 'uranus');
       state.slots = { 'colony:earth:0': 0, 'colony:neptune:0': 0 }; // Earth and Neptune both 5 × 2
-      assert.equal(rulerDistance(state, 'neptune', 'pluto'), 5);
+      assert.equal(rulerDistance(state.planets, 'neptune', 'pluto'), 5);
       assert.equal(optionFor(state, 'colony:pluto:0').fuel, 10);
       assert.equal(optionFor(state, 'colony:pluto:0').from, 'neptune'); // Neptune's orbit is nearer Pluto
     });
@@ -2134,6 +2135,41 @@ describe('trading colonies, research, espionage cards and nukes', () => {
     assert.equal(got.roundGiven, 2);
   });
 
+  test('giving espionage cards: only the people in the trade see which cards', () => {
+    // Offered to Bob only: Cy sees "1 espionage card" in the offer, the open
+    // trade, and the finished trade's log entry.
+    let state = applyMove(setup(), 'p1', offer([1], { espionage: ['doubleAgents'], iron: 1 }, { water: 1 }));
+    const offerFor = (id) => getPlayerView(state, id).log.find((e) => e.type === 'tradeOffer');
+    assert.deepEqual(offerFor('p1').give, { espionage: ['doubleAgents'], iron: 1 });
+    assert.deepEqual(offerFor('p2').give, { espionage: ['doubleAgents'], iron: 1 });
+    assert.deepEqual(offerFor('p3').give, { iron: 1, hiddenEspionage: 1 });
+    assert.equal(offerFor('p1').seenBy, undefined, 'seenBy itself is not sent');
+    assert.deepEqual(getPlayerView(state, 'p2').trade.give.espionage, ['doubleAgents']);
+    assert.deepEqual(getPlayerView(state, 'p3').trade.give, { iron: 1, hiddenEspionage: 1 });
+    assert.deepEqual(state.trade.give.espionage, ['doubleAgents'], 'the real state is untouched');
+    state = applyMove(state, 'p2', accept());
+    state = applyMove(state, 'p1', confirm(1));
+    const tradeFor = (id) => getPlayerView(state, id).log.find((e) => e.type === 'trade');
+    assert.deepEqual(tradeFor('p1').give.espionage, ['doubleAgents']);
+    assert.deepEqual(tradeFor('p2').give.espionage, ['doubleAgents']);
+    assert.deepEqual(tradeFor('p3').give, { iron: 1, hiddenEspionage: 1 });
+    assert.equal(JSON.stringify(getPlayerView(state, 'p3')).includes('doubleAgents'), false, 'nowhere in Cy\'s view');
+  });
+
+  test('an offer to several players: they all see the cards (to decide); only the partner sees the trade', () => {
+    let state = applyMove(setup(), 'p1', offer([1, 2], { espionage: ['doubleAgents'] }, { iron: 1 }));
+    assert.deepEqual(getPlayerView(state, 'p3').log.find((e) => e.type === 'tradeOffer').give.espionage, ['doubleAgents']);
+    state = applyMove(state, 'p2', accept());
+    state = applyMove(state, 'p1', confirm(1));
+    assert.deepEqual(getPlayerView(state, 'p3').log.find((e) => e.type === 'trade').give, { hiddenEspionage: 1 });
+  });
+
+  test('trades without espionage cards are unchanged (no seenBy)', () => {
+    const state = trade(setup(), { iron: 1 }, { water: 1 });
+    assert.equal(state.log.find((e) => e.type === 'trade').seenBy, undefined);
+    assert.deepEqual(getPlayerView(state, 'p3').log.find((e) => e.type === 'trade').give, { iron: 1 });
+  });
+
   test('asking for espionage cards: the accepter picks which, secretly; they move on confirm', () => {
     let state = applyMove(setup(), 'p1', offer([1, 2], { iron: 2 }, { espionage: 1 }));
     const bobOptions = getPlayerView(state, 'p2').actions.respondTrade;
@@ -2547,5 +2583,31 @@ describe('bonus tokens need a free ship', () => {
     assert.equal(after.winner, 0);
     assert.equal(vpOf(after, 0), WIN_VP);
     assert.notEqual(after.slots['bonus:farthestOut'], 0);
+  });
+});
+
+describe('gameSummary (career totals)', () => {
+  test("counts a player's board, stats and discard pile", () => {
+    const state = newGame();
+    const seat = 0;
+    for (const slot of Object.keys(state.slots)) if (state.slots[slot] === seat) delete state.slots[slot];
+    Object.assign(state.slots, {
+      'colony:earth:0': seat, 'colony:mars:0': seat, 'research:lunar': seat, 'bonus:farthestOut': seat, 'colony:venus:0': 1,
+    });
+    state.players[seat].stats = { acquired: { production: 7 }, used: { colonies: 4 }, nukes: { launched: 2, landed: 1 } };
+    state.players[seat].discard = [{ type: 'misplacedShipments' }, { type: 'misplacedShipments' }, { type: 'hackThePlanet' }];
+    assert.deepEqual(gameSummary(state, seat), {
+      vp: 4, colonies: 2, research: 1, bonusTokens: 1,
+      acquired: { production: 7 }, used: { colonies: 4 },
+      spied: { misplacedShipments: 2, hackThePlanet: 1 },
+      nukes: { launched: 2, landed: 1 },
+    });
+  });
+
+  test('a fresh player has zeros and empty counts', () => {
+    const summary = gameSummary(newGame(), 0);
+    assert.deepEqual(summary.spied, {});
+    assert.deepEqual(summary.nukes, {});
+    assert.equal(summary.vp, vpOf(newGame(), 0));
   });
 });

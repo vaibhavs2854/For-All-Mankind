@@ -11,7 +11,7 @@
 
 import {
   RESOURCES, ORBITS, ASTEROID_BELT, DISC_RADIUS, SUN_RADIUS, SPOKES,
-  COLONIES, RESEARCH, BONUSES, PLAYER_COLORS, pegPoint,
+  COLONIES, RESEARCH, BONUSES, PLAYER_COLORS, pegPoint, rulerDistance, fuelRate,
 } from '/shared/board-data.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -148,8 +148,12 @@ function drawDisc(svg) {
 
   // Build mode's dashed fuel line (showRoute), under the planets.
   svg.append(el('g', { id: 'route-layer' }));
+  // The measuring tool's line (click two planets), also under the planets.
+  svg.append(el('g', { id: 'measure-layer' }));
   // Planets and ships get drawn into this layer by renderBoardState.
   svg.append(el('g', { id: 'planet-layer' }));
+  // The measuring tool's label goes over the planets so none can hide it.
+  svg.append(el('g', { id: 'measure-label-layer' }));
 }
 
 // Orbit names, each just outside its circle, twice: upper-left and lower-right
@@ -216,7 +220,8 @@ function drawPlanets(planets) {
 function makePlanet(orbit) {
   const r = orbit.id === 'mercury' ? 17 : 22;
   const title = el('title');
-  const g = el('g', { class: 'planet' }, title);
+  const g = el('g', { class: 'planet', 'data-planet': orbit.id }, title,
+    el('circle', { r: r + 9, class: 'measure-ring' })); // shown while measuring
   if (orbit.rings) {
     g.append(el('ellipse', { rx: r * 1.7, ry: r * 0.55, fill: 'none', stroke: '#c99a1d', 'stroke-width': 5, transform: 'rotate(-20)' }));
   }
@@ -250,6 +255,7 @@ function glidePlanet(orbit, p, peg) {
     const t = Math.min(1, (now - start) / PLANET_GLIDE_MS);
     const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
     placePlanet(orbit, p, t === 1 ? peg : from + steps * eased);
+    if (measure.includes(orbit.id)) drawMeasure(); // the line follows the planet
     if (t < 1) p.frame = requestAnimationFrame(tick);
     else p.target = null;
   };
@@ -367,21 +373,52 @@ function drawShips(slots, players) {
   }
 }
 
+// Research and bonus names stay on one line (style.css). If any name in a
+// panel doesn't fit its row, shrink that panel's names by the same factor so
+// the longest one just fits. Text width scales with font size (letter-spacing
+// is in em too), so one measurement is enough. Bonuses and Research are
+// separate: Research rows also carry cost icons, so they get tighter. Not
+// below MIN_NAME_SCALE; past that a name ends in "…".
+const MIN_NAME_SCALE = 0.6;
+
+function fitRowNames() {
+  for (const panel of document.querySelectorAll('#board-panels .research, #board-panels .bonuses')) {
+    panel.style.setProperty('--name-scale', 1);
+    let scale = 1;
+    for (const name of panel.querySelectorAll('.row-name')) {
+      if (name.scrollWidth > name.clientWidth) scale = Math.min(scale, name.clientWidth / name.scrollWidth);
+    }
+    // A hair under, so rounding never leaves the last letter clipped.
+    if (scale < 1) panel.style.setProperty('--name-scale', Math.max(MIN_NAME_SCALE, scale * 0.97).toFixed(3));
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
 export function initBoard() {
-  drawDisc(document.getElementById('board-svg'));
-  drawPanels(document.getElementById('board-panels'));
+  const svg = document.getElementById('board-svg');
+  drawDisc(svg);
+  const panels = document.getElementById('board-panels');
+  drawPanels(panels);
+  new ResizeObserver(fitRowNames).observe(panels);
+  document.fonts?.ready.then(fitRowNames);
+  svg.addEventListener('click', (event) => {
+    pickPlanet(event.target.closest('[data-planet]')?.dataset.planet ?? null);
+  });
 }
 
 // game: the view from the server (planets = orbit id -> peg, slots, players,
 // actions = what you can buy and for how much).
 export function renderBoardState({ planets = {}, slots = {}, players = [], actions = {}, hacked = null, monopolies = {} }) {
+  latestPlanets = planets;
   drawPlanets(planets);
+  if (measure.some((id) => planets[id] === undefined)) measure = []; // no game (yet)
+  drawMeasure();
   drawShips(slots, players);
   drawResearchCosts(actions.buyResearch);
+  fitRowNames(); // the cost icons take room from the names
   markBorrowed(hacked, players);
   markMonopolies(monopolies, players);
 }
@@ -424,6 +461,7 @@ function markBorrowed(hacked, players) {
 // Build mode: a dashed line from the planet you'd launch from to the target,
 // with the Ruler distance in the middle. planets = game.planets (id -> peg).
 export function showRoute(planets, from, to, label) {
+  clearMeasure(); // one dashed line at a time: build mode wins
   const layer = document.getElementById('route-layer');
   if (!from || from === to) return layer.replaceChildren();
   const [x1, y1] = pegPoint(from, planets[from]);
@@ -435,6 +473,60 @@ export function showRoute(planets, from, to, label) {
 
 export function clearRoute() {
   document.getElementById('route-layer')?.replaceChildren();
+}
+
+// ---------------------------------------------------------------------------
+// Measuring tool: click any two planets to see the Ruler distance and Fuel
+// cost between them, like holding the Ruler up to the board. Works any time
+// (not just on your turn): it's only a calculation and changes nothing.
+// Click a planet again, or empty space, or press Esc to clear.
+// ---------------------------------------------------------------------------
+
+let latestPlanets = {}; // orbit id -> peg, from the last renderBoardState
+let measure = []; // the picked planet ids: none, one, or two
+
+function pickPlanet(id) {
+  if (!id || measure.includes(id)) measure = [];
+  else if (measure.length === 1) measure = [measure[0], id];
+  else measure = [id]; // first pick, or a third click starts a new pair
+  if (measure.length) clearRoute();
+  drawMeasure();
+}
+
+// Returns true if there was something to clear (so Esc can stop there).
+export function clearMeasure() {
+  const had = measure.length > 0;
+  measure = [];
+  drawMeasure();
+  return had;
+}
+
+// "3 × 2 = 6 Fuel": the Ruler distance where the planets are now (after any
+// move, even mid-glide), times the rate. Same functions the rules use.
+function fuelLabel(planets, from, to) {
+  const distance = rulerDistance(planets, from, to);
+  const rate = fuelRate(from, to);
+  return `${distance} × ${rate} = ${distance * rate} Fuel`;
+}
+
+function drawMeasure() {
+  const layer = document.getElementById('measure-layer');
+  const labelLayer = document.getElementById('measure-label-layer');
+  if (!layer) return;
+  for (const [id, p] of planetEls) p.g.classList.toggle('measuring', measure.includes(id));
+  if (measure.length < 2) {
+    layer.replaceChildren();
+    labelLayer.replaceChildren();
+    return;
+  }
+  const [from, to] = measure;
+  // The line goes between where the planets are DRAWN (so it follows a glide);
+  // the label uses where they really are. Line under the planets, label over.
+  const [x1, y1] = pegPoint(from, planetEls.get(from).shown);
+  const [x2, y2] = pegPoint(to, planetEls.get(to).shown);
+  layer.replaceChildren(el('line', { x1, y1, x2, y2, class: 'measure-line' }));
+  labelLayer.replaceChildren(el('text', { x: (x1 + x2) / 2, y: (y1 + y2) / 2, class: 'measure-label', dy: -12 },
+    fuelLabel(latestPlanets, from, to)));
 }
 
 initBoard(); // the printed board is the same in every game, so draw it once

@@ -427,10 +427,11 @@ How we play trading online (house rulings, change if wrong):
     too. A trade can win the game.
   - **Asking for someone's colony or research** means only they can accept, so that offer goes
     to just them.
-  - **Espionage Cards:** you name the cards you give (everyone sees the offer). You can't see
-    other players' cards, so you ask for a number of cards and whoever accepts picks which; only
-    the two of you learn which cards they were. A traded card is treated as new: it can be used
-    from next round.
+  - **Espionage Cards:** you name the cards you give. The players you send the offer to see
+    which cards (so they can decide); everyone else only sees how many, both in the offer and
+    once the trade is done. You can't see other players' cards, so you ask for a number of
+    cards and whoever accepts picks which; only the two of you learn which cards they were. A
+    traded card is treated as new: it can be used from next round.
   - **Nukes:** any number, either way.
 - While your offer is open you can't do anything else. A player can only accept if they hold
   what you asked for; both hands are checked again when you complete the trade.

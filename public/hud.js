@@ -9,7 +9,7 @@
 // The only wired button is End turn (client.js listens for clicks on it).
 
 import { RESOURCES, COLONIES, ESPIONAGE_CARDS, ESPIONAGE_PRICE, COLONY_BASE_COST, researchInfo, BONUSES } from '/shared/board-data.js';
-import { resourceIcon, shipIcon, showRoute, clearRoute } from './board.js';
+import { resourceIcon, shipIcon, showRoute, clearRoute, clearMeasure } from './board.js';
 import { bankTradeProblem } from '/shared/trade.js';
 
 const RESOURCE_ORDER = ['iron', 'oxygen', 'water', 'fuel'];
@@ -73,7 +73,8 @@ function nukeIcon() {
       svg('g', { transform: 'translate(0 0.9) scale(0.22)', fill: NUKE_DARK }, ...trefoil())));
 }
 
-// A card. `kind` is a resource id, or a card back: 'resource-back', 'espionage', 'nuke'.
+// A card. `kind` is a resource id, or a card back: 'resource-back', 'espionage',
+// 'discard' (a greyed-out espionage back: used cards), 'nuke'.
 function card(kind, count, { mini = false, title } = {}) {
   const classes = ['card'];
   if (mini) classes.push('mini');
@@ -85,6 +86,7 @@ function card(kind, count, { mini = false, title } = {}) {
     title ??= RESOURCES[kind].label;
   } else {
     classes.push(`back-${kind}`);
+    if (kind === 'discard') classes.push('back-espionage'); // same back, greyed out (style.css)
     if (kind === 'nuke') face = nukeIcon();
   }
   const style = RESOURCES[kind] ? `--res: ${RESOURCES[kind].color}` : '';
@@ -583,6 +585,19 @@ function showBubble(el, anchor) {
 const BUILD_ACTIONS = { colony: 'buildColony', research: 'buyResearch', nuke: 'launchNuke', earth: 'chooseEarth' };
 const planetName = (id) => id[0].toUpperCase() + id.slice(1);
 const choicesFor = (mode) => currentGame?.actions?.[BUILD_ACTIONS[mode]] ?? { ok: false, reason: 'Unknown', slots: [] };
+// Can you open this build mode? Usually only when the server says you can buy
+// (ok). Colonies are the exception: on your turn you can always open the mode
+// to look at the prices, even when you can't afford any of them yet. Those
+// slots get the dashed ring and their bubble's Build button stays disabled.
+// (Still not with no ships left or no free colonies: nothing to look at.)
+function canOpen(mode) {
+  const choices = choicesFor(mode);
+  if (choices.ok) return true;
+  if (mode !== 'colony' || !currentGame) return false;
+  const game = currentGame;
+  return game.phase === 'play' && game.currentSeat === game.you
+    && game.players[game.you].shipsLeft > 0 && choices.slots.length > 0;
+}
 const choiceFor = (slotId) => (buildMode ? choicesFor(buildMode).slots.find((o) => o.slot === slotId) : undefined);
 
 // "Earth → Mars: 3 × 1 = 3 Fuel", or "no Fuel" when you're already there.
@@ -603,7 +618,7 @@ function routeLabel(option) {
 function setBuildMode(mode) {
   // Picking your starting colony isn't optional: Esc/Cancel just closes the bubble.
   if (!mode && choicesFor('earth').ok) mode = 'earth';
-  buildMode = mode && choicesFor(mode).ok ? mode : null;
+  buildMode = mode && canOpen(mode) ? mode : null;
   closeSpyPopover();
   clearRoute();
   markSlots();
@@ -840,6 +855,7 @@ document.addEventListener('keydown', (event) => {
   else if (closeSpyTray()) { /* collapsed the card tray */ }
   else if (closeDiscardTray()) { /* collapsed the discard tray */ }
   else if (buildMode) setBuildMode(null);
+  else clearMeasure(); // the planet measuring tool (board.js)
 });
 
 function box(title, ...children) {
@@ -871,6 +887,31 @@ function slotName(slot) {
 
 const cardName = (type) => ESPIONAGE_CARDS[type]?.name ?? type;
 
+// The hover text on a rating badge: someone's lifetime record. `career` is
+// { games, wins, vp, colonies, research, bonusTokens, acquired, used, spied,
+// nukes } from the server (users.js), totals over every rated game.
+export function careerText(name, elo, career) {
+  const lines = [`${name} · rating ${elo}`];
+  const games = career?.games ?? 0;
+  if (!games) return [...lines, 'No rated games yet'].join('\n');
+  const sum = (counts) => Object.values(counts ?? {}).reduce((a, b) => a + b, 0);
+  const pct = (part, whole) => `${Math.round((100 * part) / whole)}%`;
+  const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const spied = career.spied ?? {};
+  const favourite = Object.entries(spied).sort((a, b) => b[1] - a[1])[0];
+  const launched = career.nukes?.launched ?? 0;
+  const landed = career.nukes?.landed ?? 0;
+  lines.push(
+    `${count(games, 'game')} · ${count(career.wins, 'win')} (${pct(career.wins, games)})`,
+    `Average ${(career.vp / games).toFixed(1)} VP a game`,
+    `Held at game end, all games: ${count(career.colonies, 'colony', 'colonies')} · ${career.research} research · ${count(career.bonusTokens, 'bonus token')}`,
+    `Resources: ${sum(career.acquired)} acquired · ${sum(career.used)} used`,
+    `Espionage cards used: ${sum(spied)}${favourite ? ` (favourite: ${cardName(favourite[0])})` : ''}`,
+    `Nukes: ${launched} fired${launched ? `, ${landed} hit (${pct(landed, launched)})` : ''}`,
+  );
+  return lines.join('\n');
+}
+
 // What each bot die roll does (RULES.md §14.2), for the log and the banner.
 const BOT_ROLL_NAMES = { 1: 'Espionage', 2: 'Research', 3: 'Colony', 4: 'Espionage + Research', 5: 'Espionage + Colony', 6: 'Espionage + roll again' };
 
@@ -899,7 +940,40 @@ function effectDetails(game, entry) {
   return [];
 }
 
+// In the log, resource names become their symbols: "collected 2 Iron" ->
+// "collected 2 ⬡", "Earth (Water)" -> "Earth (△)". Done as a last pass over
+// the finished line's text, so every entry type gets it, including ones
+// built from formatResources, slotName and tradeTerms. Player names are
+// skipped (someone could be called "Iron"). The icon's tooltip and
+// aria-label still say the word.
+const RESOURCE_WORD = new RegExp(`\\b(${RESOURCE_ORDER.map((r) => RESOURCES[r].label).join('|')})\\b`, 'g');
+const RESOURCE_BY_LABEL = Object.fromEntries(RESOURCE_ORDER.map((r) => [RESOURCES[r].label, r]));
+
+function resourceSymbols(node) {
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
+    acceptNode: (text) => (text.parentElement.closest('.player-name') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const texts = [];
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  for (const text of texts) {
+    const parts = text.data.split(RESOURCE_WORD); // odd indexes are the matched words
+    if (parts.length === 1) continue;
+    text.replaceWith(...parts.map((part, i) => (i % 2 ? logIcon(RESOURCE_BY_LABEL[part]) : part)));
+  }
+  return node;
+}
+
+function logIcon(type) {
+  const icon = resourceIcon(type, 15);
+  icon.classList.add('log-res');
+  return icon;
+}
+
 function logItem(game, entry) {
+  return resourceSymbols(logLine(game, entry));
+}
+
+function logLine(game, entry) {
   const who = () => playerName(game, entry.seat);
   switch (entry.type) {
     case 'gameStart': return html('li', { class: 'log-round' }, 'Game started');
@@ -1002,16 +1076,19 @@ function drawPlayerBar(game) {
     openBuySpyPopover(buySpy, canBuy, me);
   });
 
-  // Buy colony / Buy research: each toggles its build mode. Enabled by the
-  // server's check (game.actions.buildColony.ok / buyResearch.ok); the
-  // reason is the tooltip when it isn't. While one is active it reads Cancel.
+  // Buy colony / Buy research: each toggles its build mode. Enabled by
+  // canOpen (the server's game.actions.buildColony.ok / buyResearch.ok, but
+  // Buy colony also opens just to look at prices); the reason is the tooltip
+  // when you can't buy. While one is active it reads Cancel.
   const buildButton = (mode, label, noun) => {
     const active = buildMode === mode;
     const { ok, reason } = choicesFor(mode);
+    const open = canOpen(mode);
     const button = html('button', { type: 'button', class: `build-button${active ? ' active' : ''}`, 'data-mode': mode },
       active ? 'Cancel' : label);
-    button.disabled = !ok && !active;
-    button.title = active ? `Pick a glowing ${noun} on the board (Esc to cancel)` : (ok ? `Pick a ${noun}` : reason);
+    button.disabled = !open && !active;
+    button.title = active ? `Pick a glowing ${noun} on the board (Esc to cancel)`
+      : ok ? `Pick a ${noun}` : open ? `See the ${noun} prices (${reason[0].toLowerCase()}${reason.slice(1)})` : reason;
     button.addEventListener('click', (event) => {
       event.stopPropagation();
       setBuildMode(active ? null : mode);
@@ -1040,6 +1117,12 @@ function drawPlayerBar(game) {
   if (game.trade) endTurn.title = 'Finish or cancel your trade offer first';
   if (game.nukeAttack) endTurn.title = 'Waiting for them to decide whether to block your nuke';
 
+  // How many card widths the bar shows, for style.css's --card-fit: 4
+  // resources, the nuke, the discard pile, and the espionage fan (each card
+  // after the first only shows 40%; more than SPY_FAN_MAX become one pile).
+  const spies = me.espionage.length;
+  const fan = spies > 1 && spies <= SPY_FAN_MAX ? 1 + 0.4 * (spies - 1) : 1;
+  document.getElementById('player-bar').style.setProperty('--card-units', 4 + fan + 2);
   document.getElementById('player-bar').replaceChildren(
     section('Your resources',
       html('div', { class: 'cards' }, ...RESOURCE_ORDER.map((r) => card(r, me.resources[r])))),
@@ -1068,11 +1151,16 @@ function drawSidebar(game) {
       const row = html('div', { class: 'player-row', 'data-seat': seat },
         html('span', { class: 'player-ship' }, shipIcon(p.color)),
         html('div', { class: 'player-info' },
-          html('div', {}, playerName(game, seat), seat === game.you ? ' (you)' : '', p.is_bot ? ' 🤖' : ''),
+          html('div', {}, playerName(game, seat), seat === game.you ? ' (you)' : '', p.is_bot ? ' 🤖' : '',
+            roomInfo.ratings[p.id] !== undefined
+              ? html('span', { class: 'elo', title: careerText(p.name, roomInfo.ratings[p.id], roomInfo.careers[p.id]) }, String(roomInfo.ratings[p.id]))
+              : ''),
           html('div', { class: 'vp' }, `${p.vp} VP · ${p.shipsLeft} ships left`)),
         html('div', { class: 'cards' },
           card('resource-back', p.cardCount, { mini: true, title: 'Resource cards' }),
           card('espionage', p.espionageCount, { mini: true, title: 'Espionage cards' }),
+          // Discard piles are public (Reverse Engineering, Central Intelligence).
+          card('discard', p.discard.length, { mini: true, title: 'Used espionage cards (discard pile)' }),
           card('nuke', p.nukes, { mini: true, title: 'Tactical nukes' })));
       row.classList.toggle('current', seat === game.currentSeat);
       return row;
@@ -1166,10 +1254,16 @@ function drawTurnBanner(game) {
 // options.sendMove(move): how the HUD's buttons send moves (client.js).
 export function renderHud(game, options = {}) {
   if (options.sendMove) sendMove = options.sendMove;
-  roomInfo = { host: options.host ?? { isYou: false, name: 'the host' }, playAgain: options.playAgain ?? null };
+  roomInfo = {
+    host: options.host ?? { isYou: false, name: 'the host' },
+    playAgain: options.playAgain ?? null,
+    ratings: options.ratings ?? {}, // player id -> rating (people only)
+    gameRating: options.gameRating ?? null, // [{ id, before, after, change }] once the game is over
+    careers: options.careers ?? {}, // player id -> lifetime record, for the badge's hover text
+  };
   currentGame = game;
   closeSpyPopover(); // the cards it pointed at are about to be redrawn
-  if (buildMode && !choicesFor(buildMode).ok) buildMode = null; // e.g. your turn ended
+  if (buildMode && !canOpen(buildMode)) buildMode = null; // e.g. your turn ended
   if (choicesFor('earth').ok) buildMode = 'earth'; // setup: your pick, the Earth slots light up
   clearRoute();
   markSlots(); // the prices may have changed (planets moved, resources spent)
@@ -1191,7 +1285,7 @@ export function renderHud(game, options = {}) {
 // the server allows once a game is over). "View board" hides it to look at
 // the final board; a small button brings it back.
 
-let roomInfo = { host: { isYou: false, name: 'the host' }, playAgain: null };
+let roomInfo = { host: { isYou: false, name: 'the host' }, playAgain: null, ratings: {}, gameRating: null, careers: {} };
 let resultsHidden = false;
 let confettiShown = false;
 
@@ -1210,6 +1304,8 @@ function drawGameOver(game) {
   }
   const winner = game.players[game.winner];
   const scores = finalScores(game); // both tables list players in this order
+  // Games that ended before ratings existed have no rating column.
+  const rated = Array.isArray(roomInfo.gameRating);
   const rowClass = (row) => (row.seat === game.winner ? 'winner' : '');
   const who = (row) => html('td', { class: 'who' }, html('span', { class: 'player-ship' }, shipIcon(game.players[row.seat].color)),
     playerName(game, row.seat), row.seat === game.you ? ' (you)' : '', game.players[row.seat].is_bot ? ' 🤖' : '');
@@ -1223,7 +1319,8 @@ function drawGameOver(game) {
     html('td', { class: 'num vp' }, String(row.vp)),
     html('td', { class: 'num' }, String(row.colonies)),
     html('td', { class: 'num' }, String(row.research)),
-    html('td', { class: 'tokens' }, row.tokens.length ? row.tokens.join(', ') : '–')));
+    html('td', { class: 'tokens' }, row.tokens.length ? row.tokens.join(', ') : '–'),
+    rated ? ratingCell(game.players[row.seat]) : ''));
   const statRows = scores.map((row) => html('tr', { class: rowClass(row) },
     html('td', { class: 'rank' }),
     who(row),
@@ -1247,7 +1344,7 @@ function drawGameOver(game) {
     html('div', { class: 'trade-dialog game-over-dialog', role: 'dialog', style: `--accent: ${winner.color}` },
       html('div', { class: 'game-over-title' }, '🏆 ', game.winner === game.you ? 'You win!' : `${winner.name} wins!`),
       html('div', { class: 'game-over-sub' }, `${winner.name} reached ${winner.vp} VP in round ${game.round}`),
-      table(['', 'Player', 'VP', 'Colonies', 'Research', 'Bonus tokens'], scoreRows),
+      table(['', 'Player', 'VP', 'Colonies', 'Research', 'Bonus tokens', ...(rated ? ['Rating'] : [])], scoreRows),
       html('div', { class: 'game-over-section' }, 'Stats'),
       table(['', 'Player', 'Resources acquired', 'Resources used', 'Espionage cards used', 'Nukes used', 'Nuke success rate'], statRows),
       html('div', { class: 'popover-buttons' }, viewBoard, again)));
@@ -1259,6 +1356,15 @@ function drawGameOver(game) {
 }
 
 // Everyone's final tally from the board, highest VP first (ties: turn order).
+// "1000 → 1016 +16" for a person (green up, red down); a dash for a bot.
+function ratingCell(player) {
+  const r = roomInfo.gameRating.find((x) => x.id === player.id);
+  if (!r) return html('td', { class: 'rating' }, '–');
+  const sign = r.change > 0 ? 'up' : r.change < 0 ? 'down' : 'same';
+  const delta = r.change > 0 ? `+${r.change}` : r.change < 0 ? `−${-r.change}` : '±0';
+  return html('td', { class: 'rating' }, `${r.before} → ${r.after} `, html('span', { class: `rating-change ${sign}` }, delta));
+}
+
 function finalScores(game) {
   return game.players.map((p, seat) => {
     const mine = Object.entries(game.slots).filter(([, owner]) => owner === seat).map(([slot]) => slot);
@@ -1525,6 +1631,8 @@ function extrasText(bundle) {
   const parts = (bundle.slots ?? []).map((slot) => (slot.startsWith('colony:') ? `${slotName(slot)} colony` : slotName(slot)));
   if (Array.isArray(bundle.espionage)) parts.push(...bundle.espionage.map(cardName));
   else if (bundle.espionage) parts.push(`${bundle.espionage} espionage card${bundle.espionage === 1 ? '' : 's'} (their choice)`);
+  // Someone else's trade: the server only says how many cards, not which.
+  if (bundle.hiddenEspionage) parts.push(`${bundle.hiddenEspionage} espionage card${bundle.hiddenEspionage === 1 ? '' : 's'}`);
   if (bundle.nukes) parts.push(`${bundle.nukes} nuke${bundle.nukes === 1 ? '' : 's'}`);
   return parts;
 }

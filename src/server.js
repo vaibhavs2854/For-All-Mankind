@@ -17,11 +17,15 @@ import {
   botToMove,
   getPlayerView,
   isGameOver,
+  vpOf,
+  gameSummary,
   IllegalMoveError,
   MIN_PLAYERS,
   MAX_PLAYERS,
 } from './mankindrules.js';
 import { TRADE_SECONDS, NUKE_DEFENSE_SECONDS } from '../shared/trade.js';
+import { createUserStore, userKey, addCareer } from './users.js';
+import { placesFrom, rateGame, BOT_RATING } from './elo.js';
 
 // Render (and most hosts) tell you which port to use via the PORT env var.
 const PORT = Number(process.env.PORT) || 3000;
@@ -32,6 +36,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const SHARED_DIR = path.join(ROOT, 'shared');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data', 'rooms');
+// Users and their ratings (users.js), next to the rooms folder, not in it
+// (loadRooms reads every .json file in DATA_DIR as a room).
+const users = createUserStore(path.join(path.dirname(DATA_DIR), 'users.json'));
 // Time between bot actions, so people can follow them on the board and in
 // the log. FAM_BOT_MS overrides it (e.g. 0 for fast testing).
 const BOT_STEP_MS = Number(process.env.FAM_BOT_MS ?? 1000);
@@ -76,8 +83,13 @@ const io = new Server(httpServer);
 
 // ---------------------------------------------------------------------------
 // Rooms
-// room = { code, hostId, players: [player], game: state | null }
+// room = { code, hostId, players: [player], game: state | null, rating }
+// rating: null until the game ends, then how it changed everyone's rating
+// (rateIfOver). Also the "already rated" flag, so a game is rated only once.
 // player = { id, name, token, connections }
+//
+// The name is also who they are across rooms (users.js): their rating is
+// users.get(player.name).
 //
 // id vs token: `id` is PUBLIC (sent to everyone, used in game state).
 // `token` is SECRET (only sent to that player) and proves "I own this seat".
@@ -96,11 +108,19 @@ function newRoomCode() {
   return code;
 }
 
-function addPlayer(room, rawName) {
+// A name is required now that it's your user (and your rating).
+function cleanName(rawName) {
+  const name = String(rawName ?? '').trim().replace(/\s+/g, ' ').slice(0, 20);
+  if (!name) throw new UserError('Enter your name first');
+  return name;
+}
+
+function addPlayer(room, name) {
   if (room.players.length >= MAX_PLAYERS) throw new UserError('Room is full');
+  users.touch(name); // a new user at the base rating if we don't know this name
   const player = {
     id: `p${room.players.length + 1}`, // players are never removed, so this stays unique
-    name: String(rawName ?? '').trim().slice(0, 20) || `Player ${room.players.length + 1}`,
+    name,
     token: crypto.randomBytes(16).toString('hex'), // unguessable
     connections: 0, // open tabs for this seat; 0 = "away"
   };
@@ -122,6 +142,7 @@ function saveRoom(room) {
     // When the open trade offer / nuke decision runs out (see syncTimer), so
     // a restart can still end it on time.
     deadline: room.deadline ?? null,
+    rating: room.rating ?? null,
     // `connections` is live runtime info, so don't save it.
     players: room.players.map(({ id, name, token }) => ({ id, name, token })),
   };
@@ -141,6 +162,9 @@ function loadRooms() {
       // Rooms saved by the old Race to 21 rules have a game in a different
       // shape. Keep the room and its players, drop the old game.
       if (data.game && !data.game.slots) data.game = null;
+      // Games that ended before ratings existed stay unrated (rating null,
+      // and nothing calls rateIfOver for a finished game).
+      data.rating ??= null;
       rooms.set(data.code, data);
       syncTimer(data); // something that ran out while we were down ends now
       scheduleBots(data); // a bot whose turn it was carries on
@@ -190,6 +214,7 @@ function syncTimer(room) {
     room.game = PENDING[pending.kind].expire(room.game, pending.id); // no-op if it already ended
     syncTimer(room);
     scheduleBots(room); // e.g. a bot's nuke decision ran out: the bot carries on
+    rateIfOver(room); // ...and that nuke may have decided the game
     saveRoom(room);
     broadcast(room);
   }, Math.max(0, room.deadline.at - Date.now())));
@@ -222,6 +247,7 @@ function scheduleBots(room) {
       return;
     }
     syncTimer(room); // a bot's nuke may now be waiting on someone's decision
+    rateIfOver(room); // a bot can win too
     saveRoom(room);
     broadcast(room);
     scheduleBots(room);
@@ -237,7 +263,15 @@ function scheduleBots(room) {
 const seatChannel = (code, playerId) => `${code}:${playerId}`;
 
 function broadcast(room) {
-  const players = room.players.map((p) => ({ id: p.id, name: p.name, connected: p.connections > 0 }));
+  const players = room.players.map((p) => {
+    const user = users.get(p.name);
+    return {
+      id: p.id, name: p.name, connected: p.connections > 0,
+      elo: user?.elo ?? null,
+      // Lifetime record, for the hover card on the rating badge.
+      career: user ? { games: user.games, wins: user.wins, ...user.career } : null,
+    };
+  });
   for (const p of room.players) {
     io.to(seatChannel(room.code, p.id)).emit('room_state', {
       code: room.code,
@@ -246,6 +280,7 @@ function broadcast(room) {
       you: p.id,
       dev: DEV, // the client shows dev-only tools (Restart) when true
       game: room.game ? withTimer(room, getPlayerView(room.game, p.id)) : null,
+      rating: room.rating ?? null, // for the game over screen
     });
   }
 }
@@ -281,6 +316,42 @@ function unseat(socket) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Ratings (elo.js): once a game has a winner, rate it, exactly once.
+// Places come from the final VP (the winner is 1st). People play at their
+// saved rating; bots are a fixed BOT_RATING that never changes. Each person
+// also gets +1 game, +1 win for the winner, and this game's numbers added to
+// their career totals. room.rating keeps the result
+// for the game over screen: [{ id, before, after, change }], people only.
+// ---------------------------------------------------------------------------
+function rateIfOver(room) {
+  const game = room.game;
+  if (!game || !isGameOver(game) || room.rating) return;
+  const places = placesFrom(game.players.map((p, seat) => ({ vp: vpOf(game, seat), won: game.winner === seat })));
+  // Seats belong to room players by id; their name is who they are as a user.
+  const userOf = (p) => {
+    const name = room.players.find((rp) => rp.id === p.id)?.name ?? p.name;
+    return { name, user: users.get(name) ?? users.touch(name) };
+  };
+  const results = rateGame(game.players.map((p, seat) => {
+    if (p.is_bot) return { rating: BOT_RATING, place: places[seat], fixed: true };
+    const { user } = userOf(p);
+    return { rating: user.elo, place: places[seat], games: user.games };
+  }));
+  room.rating = [];
+  game.players.forEach((p, seat) => {
+    if (p.is_bot) return;
+    const { name, user } = userOf(p);
+    users.update(name, {
+      elo: results[seat].after,
+      games: user.games + 1,
+      wins: user.wins + (game.winner === seat ? 1 : 0),
+      career: addCareer(user.career, gameSummary(game, seat)),
+    });
+    room.rating.push({ id: p.id, ...results[seat] });
+  });
+}
+
 // A new game for everyone in the room: createInitialState fills the empty
 // seats with bots, shuffles the turn order (a human always goes first), and
 // starts in the setup phase where everyone picks an Earth base.
@@ -289,6 +360,7 @@ function dealNewGame(room) {
   // FAM_TEST_CARDS=1 (npm run dev:cards) deals every human one of each
   // espionage card, for testing. Dev mode (FAM_DEV=1) gives every human 100
   // of each resource. Never set either for a real game.
+  room.rating = null; // the new game hasn't been rated
   room.game = createInitialState(humans, crypto.randomInt(2 ** 31), {
     randomSeats: true,
     chooseEarth: true, // setup phase: everyone picks an Earth base, Player 4 first
@@ -339,7 +411,7 @@ function handle(fn) {
 io.on('connection', (socket) => {
   socket.on('create_room', handle(({ name }) => {
     const room = { code: newRoomCode(), hostId: null, players: [], game: null };
-    const player = addPlayer(room, name);
+    const player = addPlayer(room, cleanName(name));
     room.hostId = player.id;
     rooms.set(room.code, room);
     saveRoom(room);
@@ -347,18 +419,24 @@ io.on('connection', (socket) => {
     return { code: room.code, token: player.token };
   }));
 
-  // Used for joining fresh AND for reconnecting: if the token matches a seat,
-  // you get that seat back; otherwise you're added as a new player.
+  // Used for joining fresh AND for reconnecting. You get a seat back if the
+  // token matches it, or if it has your name (new browser, incognito, a
+  // cleared cache): one name never gets two seats. Otherwise you're added.
   socket.on('join_room', handle(({ code, name, token }) => {
     const room = rooms.get(String(code ?? '').toUpperCase());
     if (!room) throw new UserError('No room with that code');
 
     let player = typeof token === 'string' && room.players.find((p) => p.token === token);
     if (!player) {
-      if (room.game && !isGameOver(room.game)) throw new UserError('Game already in progress');
-      player = addPlayer(room, name);
-      saveRoom(room);
+      const clean = cleanName(name);
+      player = room.players.find((p) => userKey(p.name) === userKey(clean));
+      if (!player) {
+        if (room.game && !isGameOver(room.game)) throw new UserError('Game already in progress');
+        player = addPlayer(room, clean);
+        saveRoom(room);
+      }
     }
+    users.touch(player.name); // seats from before users existed get their user now
     seat(socket, room, player);
     return { code: room.code, token: player.token };
   }));
@@ -388,6 +466,7 @@ io.on('connection', (socket) => {
     room.game = applyMove(room.game, player.id, move); // throws if illegal
     syncTimer(room); // starts or stops a trade offer's / nuke decision's 30 seconds
     scheduleBots(room); // e.g. you ended your turn and a bot is next
+    rateIfOver(room);
     saveRoom(room);
     broadcast(room);
     return {};
