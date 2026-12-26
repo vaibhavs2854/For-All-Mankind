@@ -323,10 +323,17 @@ function unseat(socket) {
 // also gets +1 game, +1 win for the winner, and this game's numbers added to
 // their career totals. room.rating keeps the result
 // for the game over screen: [{ id, before, after, change }], people only.
+// A game with only one person in it (the rest bots) isn't rated at all: no
+// rating change, no games/wins, nothing added to career totals. room.rating
+// is then { unrated: reason }, which still marks the game as dealt with.
 // ---------------------------------------------------------------------------
 function rateIfOver(room) {
   const game = room.game;
   if (!game || !isGameOver(game) || room.rating) return;
+  if (game.players.filter((p) => !p.is_bot).length < 2) {
+    room.rating = { unrated: 'Unrated: only one person played' };
+    return;
+  }
   const places = placesFrom(game.players.map((p, seat) => ({ vp: vpOf(game, seat), won: game.winner === seat })));
   // Seats belong to room players by id; their name is who they are as a user.
   const userOf = (p) => {

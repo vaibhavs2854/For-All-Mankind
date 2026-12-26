@@ -4,6 +4,34 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Vaibhav's Game Room</title>
+  <!-- Night mode. Runs before anything is drawn, so a dark page never flashes
+       white. Sets <html data-theme="light|dark">; style.css swaps its colour
+       variables on [data-theme="dark"]. A choice made with the ☾/☀ button is
+       saved in localStorage ('fam:theme'); with no saved choice it's dark. -->
+  <script>
+    (() => {
+      const KEY = 'fam:theme';
+      const saved = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+      const apply = () => {
+        const theme = saved() || 'dark';
+        document.documentElement.dataset.theme = theme;
+        const button = document.getElementById('theme-toggle');
+        if (button) {
+          button.textContent = theme === 'dark' ? '☀' : '☾';
+          button.title = theme === 'dark' ? 'Switch to day mode' : 'Switch to night mode';
+        }
+      };
+      apply();
+      document.addEventListener('DOMContentLoaded', () => {
+        apply();
+        document.getElementById('theme-toggle').onclick = () => {
+          const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+          try { localStorage.setItem(KEY, next); } catch {}
+          apply();
+        };
+      });
+    })();
+  </script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -12,7 +40,10 @@
     <span id="turn-banner" class="turn-banner" hidden></span>
     <!-- Dev mode only (npm run dev / dev:cards): deal a fresh game in this room -->
     <button id="dev-restart" class="dev-restart" hidden>↺ Restart game (dev)</button>
-    <span id="status" class="status">connecting…</span>
+    <span class="header-end">
+      <span id="status" class="status">connecting…</span>
+      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle night mode">☾</button>
+    </span>
   </header>
 
   <!-- For All Mankind game screen. Hidden until the game starts;

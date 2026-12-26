@@ -554,6 +554,9 @@ How we run bots online (the rules don't cover these):
   while that player decides (30 seconds), then carries on.
 - A bot's secondary Resources go in the usual order (Iron, Oxygen, Water, Fuel), skipping its
   primary.
+- *House rule:* bots collect Resources at the end of their turn like players, but never spend
+  them, so they would slowly soak up The Bank. Right after collecting, a bot **returns anything
+  above 3 of each Resource to The Bank**.
 
 ### 14.4 Bot Espionage Cards
 

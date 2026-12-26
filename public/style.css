@@ -1,5 +1,117 @@
+/* ---------- Theme colours ----------
+   Everything around the game (page, sidebar boxes, popovers, dialogs, the
+   trade window, the lobby, text greys, borders, coloured log/status text) uses
+   these variables, so night mode only has to change the values. The game art
+   itself (board, panels, slots, cards, nukes, player colours) and the dark
+   player bar keep their own fixed colours. */
+:root {
+  /* Page and surfaces */
+  --page-bg: #fff;
+  --page-text: #000;
+  --surface: #f4f2ec;           /* sidebar boxes, turn banner, colony breakdown */
+  --surface-raised: #fff;       /* popovers, dialogs, small buttons inside them */
+  --surface-sunken: #faf9f6;    /* option tiles in dialogs */
+  --surface-highlight: #fff6d6; /* the current player's row */
+  --chip-bg: #eef0f3;
+  --picker-bg: #f5f0fc;         /* pick-your-espionage-cards box in a trade */
+  --select-bg: #e6f6e9;         /* a selected trade partner */
+  --select-hover-border: #9fd3aa;
+  /* Text */
+  --text: #1d1f24;              /* inside popovers and dialogs */
+  --text-soft: #333;
+  --text-label: #444;
+  --text-banner: #4a4f5a;
+  --text-muted: #555;
+  --text-dim: #777;
+  --text-faint: #888;
+  --text-faintest: #999;
+  /* Lines */
+  --border: #e2e3e6;
+  --border-soft: #eceef1;
+  --border-faint: #eee;
+  --border-strong: #c9cbd0;
+  --border-warm: #e3e0d8;
+  --divider: rgb(0 0 0 / 0.08); /* between player rows and log lines */
+  /* Disabled buttons in popovers and dialogs */
+  --disabled-bg: #c9cbd0;
+  --disabled-text: #6b6f78;
+  /* Status text */
+  --good-text: #23803a;
+  --good-strong: #2f9e44;
+  --bad-text: #c0392b;
+  --danger-text: #c92a2a;
+  --reject-border: #e0b4ae;
+  --research-tier-text: #8a6d12;
+  --clock-bg: #fff4d6;
+  --clock-text: #8a5a00;
+  /* Log line colours */
+  --log-private: #6b4a96;
+  --log-nuke: #b02525;
+  --log-blocked: #1864ab;
+  --log-bonus: #9c6b00;
+  /* Lobby messages */
+  --status-ok: green;
+  --status-bad: #c00;
+  --error-bg: #fee;
+  --error-text: #900;
+  /* Board background (board.js): the square behind the board, and the rim */
+  --board-paper: #dfe5e8;
+  --board-rim: #f3ede0;
+}
+
+/* Night mode: same names, dark values. The <head> script in index.html sets
+   data-theme. color-scheme makes the browser draw plain buttons, inputs and
+   scrollbars dark too. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page-bg: #14171c;
+  --page-text: #e4e6ea;
+  --surface: #22262e;
+  --surface-raised: #2a2f38;
+  --surface-sunken: #1e2229;
+  --surface-highlight: #3b3520;
+  --chip-bg: #343944;
+  --picker-bg: #2e2741;
+  --select-bg: #1e3a27;
+  --select-hover-border: #3f8a52;
+  --text: #e4e6ea;
+  --text-soft: #d2d5db;
+  --text-label: #c4c8cf;
+  --text-banner: #cdd1d8;
+  --text-muted: #adb2bb;
+  --text-dim: #9ca2ab;
+  --text-faint: #8d939c;
+  --text-faintest: #7d838c;
+  --border: #3a3f49;
+  --border-soft: #343943;
+  --border-faint: #2f343d;
+  --border-strong: #4b515c;
+  --border-warm: #3e3b34;
+  --divider: rgb(255 255 255 / 0.08);
+  --disabled-bg: #3a3f49;
+  --disabled-text: #8d939c;
+  --good-text: #5cc274;
+  --good-strong: #3fb25a;
+  --bad-text: #ff7b6b;
+  --danger-text: #ff6b6b;
+  --reject-border: #7a3a33;
+  --research-tier-text: #e0bd4f;
+  --clock-bg: #3d3218;
+  --clock-text: #f0c060;
+  --log-private: #b99be4;
+  --log-nuke: #ff7676;
+  --log-blocked: #6cb0ff;
+  --log-bonus: #e3b341;
+  --status-ok: #5cc274;
+  --status-bad: #ff6b6b;
+  --error-bg: #3d1d1d;
+  --error-text: #ffb3b3;
+  --board-paper: #1b2027;
+  --board-rim: #d4cdbd;
+}
+
 [hidden] { display: none !important; } /* otherwise `display: grid` below beats the hidden attribute */
-body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.4; }
+body { background: var(--page-bg); color: var(--page-text); font-family: system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.4; }
 /* On the board page, drop the centred column and use the whole window.
    client.js render() adds/removes the class. */
 body.in-game { max-width: none; margin: 0.75rem 1rem; padding: 0; }
@@ -11,7 +123,7 @@ header { display: flex; align-items: baseline; justify-content: space-between; g
 .turn-banner {
   align-self: center; display: inline-flex; align-items: center; gap: 0.5rem;
   padding: 0.3rem 0.9rem; border-radius: 999px; border: 2px solid var(--player);
-  background: #f4f2ec; color: #4a4f5a; font-weight: 600;
+  background: var(--surface); color: var(--text-banner); font-weight: 600;
 }
 .turn-banner::before {
   content: ""; width: 0.75rem; height: 0.75rem; border-radius: 50%;
@@ -24,6 +136,13 @@ header { display: flex; align-items: baseline; justify-content: space-between; g
   border: 2px dashed #e67e22; background: #fff4e8; color: #a8550f; font-weight: 600; font-size: 0.85rem;
 }
 .dev-restart:hover { background: #ffe6cc; }
+/* Right end of the header: connection status + the night-mode toggle. */
+.header-end { display: inline-flex; align-items: center; gap: 0.6rem; align-self: center; }
+.theme-toggle {
+  width: 2rem; height: 2rem; padding: 0; border-radius: 50%; cursor: pointer; line-height: 1;
+  border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: 1rem;
+}
+.theme-toggle:hover { border-color: var(--text-dim); }
 section { display: grid; gap: 0.75rem; }
 .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 input, button { font: inherit; padding: 0.4rem 0.6rem; }
@@ -31,9 +150,9 @@ input, button { font: inherit; padding: 0.4rem 0.6rem; }
 #share-link { flex: 1; min-width: 10rem; }
 ul { padding-left: 1.2rem; margin: 0; }
 li.away { opacity: 0.5; }
-.status[data-kind="ok"] { color: green; }
-.status[data-kind="bad"] { color: #c00; }
-.error { background: #fee; color: #900; padding: 0.5rem; border-radius: 4px; }
+.status[data-kind="ok"] { color: var(--status-ok); }
+.status[data-kind="bad"] { color: var(--status-bad); }
+.error { background: var(--error-bg); color: var(--error-text); padding: 0.5rem; border-radius: 4px; }
 
 /* ---------- Game screen layout ----------
    ┌──────────────────────────────┬──────────┐
@@ -57,12 +176,34 @@ li.away { opacity: 0.5; }
   grid-template-columns: auto minmax(var(--sidebar-width), 30rem);
   justify-content: start;
 }
-#board-area { grid-column: 1; grid-row: 1; display: flex; gap: var(--gap); align-items: flex-start; }
+#board-area { grid-column: 1; grid-row: 1; display: flex; gap: var(--gap); align-items: flex-start; position: relative; }
 #player-bar { grid-column: 1; grid-row: 2; height: var(--bar-height); width: calc(var(--board) + var(--gap) + var(--panel-width)); }
 #sidebar { grid-column: 2; grid-row: 1 / 3; height: calc(var(--board) + var(--gap) + var(--bar-height)); }
 
 /* ---------- Board ---------- */
 #board-svg { flex: none; width: var(--board); height: var(--board); border-radius: 6px; }
+/* Round preview (board.js): ◀ Round 5 ▶ in the board's top-left corner. While
+   previewing, the board gets a dashed outline so it's clearly not the real one. */
+.board-preview {
+  position: absolute; top: 0.5rem; left: 0.5rem; z-index: 2;
+  display: flex; align-items: center; gap: 0.25rem; padding: 0.2rem;
+  border-radius: 999px; background: rgb(20 24 32 / 0.82); color: #e8ecf2;
+  font-size: 0.8rem; font-weight: 600; box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+}
+.board-preview button {
+  border: 0; border-radius: 999px; padding: 0.2rem 0.55rem; cursor: pointer;
+  background: rgb(255 255 255 / 0.12); color: inherit; font: inherit; line-height: 1.2;
+}
+.board-preview button:hover:not(:disabled) { background: rgb(255 255 255 / 0.25); }
+.board-preview button:disabled { opacity: 0.35; cursor: default; }
+.board-preview .preview-label { min-width: 4.8rem; text-align: center; font-variant-numeric: tabular-nums; }
+.board-preview .preview-reset { background: #8fd3ff; color: #10202c; }
+.board-preview .preview-reset:hover { background: #b5e3ff !important; }
+#board-area.previewing .board-preview { box-shadow: 0 0 0 2px #8fd3ff; }
+#board-area.previewing #board-svg { outline: 3px dashed #8fd3ff; outline-offset: -3px; }
+.build-mode .board-preview button[data-step] { opacity: 0.35; pointer-events: none; } /* real board only while building */
+#board-svg .board-paper { fill: var(--board-paper); }
+#board-svg .board-rim { fill: var(--board-rim); }
 #board-svg .numerals text { font: 600 30px system-ui, sans-serif; fill: #6f7a80; text-anchor: middle; dominant-baseline: middle; letter-spacing: 2px; }
 #board-svg .orbit-labels text { font-family: system-ui, sans-serif; font-weight: 600; fill: #e8ecf2; letter-spacing: 0.2em; }
 #board-svg .orbit-labels text.on-rim { fill: #5d6b73; }
@@ -183,32 +324,32 @@ li.away { opacity: 0.5; }
 /* The card bubble (hud.js openSpyPopover), placed above the clicked card. */
 .spy-popover {
   position: fixed; z-index: 20; width: 15rem; padding: 0.7rem 0.8rem;
-  background: #fff; color: #1d1f24; border-radius: 8px; border-top: 4px solid var(--accent);
+  background: var(--surface-raised); color: var(--text); border-radius: 8px; border-top: 4px solid var(--accent);
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.35); font-size: 0.85rem;
 }
 .spy-popover::after { /* the little pointer down to the card */
   content: ""; position: absolute; top: 100%; left: calc(var(--arrow-x) - 8px);
-  border: 8px solid transparent; border-top-color: #fff;
+  border: 8px solid transparent; border-top-color: var(--surface-raised);
 }
 .spy-popover-name { font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; }
-.spy-popover-cost { margin-top: 0.2rem; color: #555; }
-.spy-popover-cost .enough { color: #23803a; font-weight: 600; }
-.spy-popover-cost .short { color: #c0392b; font-weight: 600; }
+.spy-popover-cost { margin-top: 0.2rem; color: var(--text-muted); }
+.spy-popover-cost .enough { color: var(--good-text); font-weight: 600; }
+.spy-popover-cost .short { color: var(--bad-text); font-weight: 600; }
 .spy-popover p { margin: 0.45rem 0; line-height: 1.35; }
-.spy-popover-reason { margin-bottom: 0.45rem; color: #c0392b; font-weight: 600; }
-.spy-popover-note { color: #555; font-size: 0.8rem; }
+.spy-popover-reason { margin-bottom: 0.45rem; color: var(--bad-text); font-weight: 600; }
+.spy-popover-note { color: var(--text-muted); font-size: 0.8rem; }
 /* Choices a card needs (who to steal from, which resources, ...). */
 .spy-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin: 0.3rem 0 0.5rem; font-weight: 600; }
 .spy-choice select { font: inherit; font-weight: 400; padding: 0.15rem 0.2rem; max-width: 100%; }
-.spy-subchoice { padding-left: 0.6rem; border-left: 3px solid #e3e0d8; }
-.spy-subchoice p { color: #555; font-size: 0.8rem; margin: 0.2rem 0; }
+.spy-subchoice { padding-left: 0.6rem; border-left: 3px solid var(--border-warm); }
+.spy-subchoice p { color: var(--text-muted); font-size: 0.8rem; margin: 0.2rem 0; }
 /* Log lines only you can see (what was stolen from/by you). */
-.log .log-private { font-style: italic; color: #6b4a96; }
+.log .log-private { font-style: italic; color: var(--log-private); }
 .spy-popover .activate {
   width: 100%; padding: 0.45rem; border-radius: 6px; border: none; cursor: pointer;
   background: #2f9e44; color: #fff; font-weight: 700;
 }
-.spy-popover .activate:disabled { background: #c9cbd0; color: #6b6f78; cursor: not-allowed; }
+.spy-popover .activate:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
 /* Buy espionage button: label with the price underneath (hud.js drawPlayerBar). */
 #player-bar .buy-spy { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.1rem; line-height: 1.1; }
 .buy-spy .price { display: flex; align-items: center; gap: 0.35rem; }
@@ -270,20 +411,20 @@ li.away { opacity: 0.5; }
 
 /* ---------- Sidebar (players, bank, log) ---------- */
 #sidebar { display: flex; flex-direction: column; gap: 0.6rem; min-height: 0; }
-.hud-box { background: #f4f2ec; border-radius: 6px; box-shadow: 0 2px 4px rgb(0 0 0 / 0.2); overflow: hidden; }
+.hud-box { background: var(--surface); border-radius: 6px; box-shadow: 0 2px 4px rgb(0 0 0 / 0.2); overflow: hidden; }
 .hud-title {
   padding: 0.35rem 0.75rem; background: #252c3c; color: #e8ecf2;
   font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.12em;
 }
 .player-row { display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.75rem; border-left: 4px solid transparent; }
-.player-row + .player-row { border-top: 1px solid rgb(0 0 0 / 0.08); }
-.player-row.current { background: #fff6d6; border-left-color: #f2a51a; }
+.player-row + .player-row { border-top: 1px solid var(--divider); }
+.player-row.current { background: var(--surface-highlight); border-left-color: #f2a51a; }
 /* Game over: how the game changed each person's rating. */
 .final-scores .rating { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rating-change { font-weight: 700; }
-.rating-change.up { color: #2f9e44; }
-.rating-change.down { color: #c92a2a; }
-.rating-change.same { color: #888; }
+.rating-change.up { color: var(--good-strong); }
+.rating-change.down { color: var(--danger-text); }
+.rating-change.same { color: var(--text-faint); }
 /* A person's rating, after their name (sidebar and waiting room). */
 .elo {
   display: inline-block; margin-left: 0.4rem; padding: 0 0.4rem; border-radius: 999px; vertical-align: 1px;
@@ -294,16 +435,16 @@ li.away { opacity: 0.5; }
 .player-ship .ship { inset: 0; width: 100%; height: 100%; }
 .player-info { flex: 1; min-width: 0; font-size: 0.9rem; }
 .player-name { font-weight: 700; text-decoration: underline 3px var(--player); text-underline-offset: 3px; }
-.vp { font-size: 0.8rem; color: #555; }
+.vp { font-size: 0.8rem; color: var(--text-muted); }
 .bank-cards { display: flex; justify-content: space-between; gap: 1rem; padding: 0.6rem 0.75rem; }
 .bank-cards .cards { gap: 0.35rem; }
 .bank-cards .card.mini { --card-h: 3.8rem; }
 .log-box { flex: 1; display: flex; flex-direction: column; min-height: 6rem; }
 .log { flex: 1; overflow-y: auto; margin: 0; padding: 0.5rem 0.75rem; list-style: none; font-size: 0.85rem; }
 .log li { padding: 0.2rem 0; }
-.log li + li { border-top: 1px dashed rgb(0 0 0 / 0.08); }
+.log li + li { border-top: 1px dashed var(--divider); }
 .log .res-icon.log-res { display: inline-block; width: 1.15em; height: 1.15em; vertical-align: -0.22em; margin: 0 0.05em; } /* a resource symbol in a log line */
-.log .log-round { font-weight: 700; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.12em; color: #777; padding-top: 0.5rem; }
+.log .log-round { font-weight: 700; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-dim); padding-top: 0.5rem; }
 
 /* Narrower windows: the cards would get too small to read next to the action
    buttons, so the buttons move to their own row below the cards and the bar
@@ -352,16 +493,16 @@ li.away { opacity: 0.5; }
   paint-order: stroke; stroke: #111; stroke-width: 6px;
 }
 /* Colony bubble: base / fuel breakdown, then Cancel + Build. */
-.colony-breakdown { margin: 0.35rem 0; padding: 0.35rem 0.5rem; background: #f4f2ec; border-radius: 6px; font-size: 0.8rem; line-height: 1.45; }
+.colony-breakdown { margin: 0.35rem 0; padding: 0.35rem 0.5rem; background: var(--surface); border-radius: 6px; font-size: 0.8rem; line-height: 1.45; }
 .popover-buttons { display: flex; gap: 0.4rem; }
-.popover-buttons .cancel { flex: 1; padding: 0.45rem; border-radius: 6px; border: 1px solid #c9cbd0; background: #fff; cursor: pointer; font-weight: 600; }
+.popover-buttons .cancel { flex: 1; padding: 0.45rem; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--surface-raised); cursor: pointer; font-weight: 600; }
 .popover-buttons .activate { flex: 2; }
 /* Research bubble (hud.js researchBubble): same layout as the colony one. */
 .research-popover { --accent: #b49c2c; }
-.research-tier { margin-top: 0.15rem; color: #8a6d12; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
-.colony-breakdown .discount { color: #23803a; font-weight: 600; }
+.research-tier { margin-top: 0.15rem; color: var(--research-tier-text); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+.colony-breakdown .discount { color: var(--good-text); font-weight: 600; }
 /* The "?" bubble on a research: what a discount takes off the printed cost. */
-.colony-breakdown .discount-off { color: #c92a2a; font-weight: 600; }
+.colony-breakdown .discount-off { color: var(--danger-text); font-weight: 600; }
 .cost-line { display: flex; align-items: center; gap: 0.3rem; }
 .cost-line-icons { display: inline-flex; gap: 2px; }
 /* Research rows: the printed price on the right (board.js costIcons). */
@@ -388,85 +529,85 @@ li.away { opacity: 0.5; }
 }
 /* Ganymede Station: a card's activation badge after the discount. */
 .spy .spy-cost.discounted { box-shadow: 0 0 0 2px #2f9e44; }
-.spy-popover .spy-discount { margin-top: 0.15rem; color: #23803a; font-weight: 600; font-size: 0.8rem; }
+.spy-popover .spy-discount { margin-top: 0.15rem; color: var(--good-text); font-weight: 600; font-size: 0.8rem; }
 
 /* Y.E.T.I. Institute: the Buy espionage bubble's two ways to pay */
 .buy-spy .yeti-note { font-size: 0.65rem; opacity: 0.8; }
 .buy-spy-popover { --accent: #4a6fd1; }
-.buy-spy-popover .pay-option { padding: 0.45rem 0; border-top: 1px solid #e2e3e6; }
+.buy-spy-popover .pay-option { padding: 0.45rem 0; border-top: 1px solid var(--border); }
 .buy-spy-popover .pay-option .activate { margin-top: 0.35rem; }
 .res-picker .spy-popover-reason:empty { display: none; }
 .res-picker .res-picks { display: flex; gap: 0.5rem; justify-content: center; margin: 0.1rem 0 0.2rem; }
-.res-picker .res-pick { padding: 3px; border: 2px solid #e2e3e6; border-radius: 50%; background: #fff; cursor: pointer; line-height: 0; transition: transform 0.1s; }
+.res-picker .res-pick { padding: 3px; border: 2px solid var(--border); border-radius: 50%; background: var(--surface-raised); cursor: pointer; line-height: 0; transition: transform 0.1s; }
 .res-picker .res-pick:hover { border-color: #4a6fd1; transform: scale(1.08); }
 .res-picker .res-pick:active { transform: scale(0.94); }
 .res-picker .spy-popover-note { text-align: center; margin-bottom: 0.2rem; }
 
 /* Superspy Academy: keep 1 of the top 2 espionage cards (hud.js drawSuperspyChoice). */
 .superspy-overlay { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgb(10 14 24 / 0.6); }
-.superspy-dialog { --accent: #8a55c9; width: min(30rem, 92vw); padding: 1rem 1.1rem; border-radius: 10px; border-top: 4px solid var(--accent); background: #fff; color: #1d1f24; box-shadow: 0 10px 30px rgb(0 0 0 / 0.45); text-align: center; }
-.superspy-dialog p { margin: 0.4rem 0 0.8rem; color: #555; }
+.superspy-dialog { --accent: #8a55c9; width: min(30rem, 92vw); padding: 1rem 1.1rem; border-radius: 10px; border-top: 4px solid var(--accent); background: var(--surface-raised); color: var(--text); box-shadow: 0 10px 30px rgb(0 0 0 / 0.45); text-align: center; }
+.superspy-dialog p { margin: 0.4rem 0 0.8rem; color: var(--text-muted); }
 .superspy-options { display: flex; gap: 1rem; justify-content: center; }
-.superspy-option { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 0.5rem; padding: 0.7rem 0.5rem; border: 2px solid #e2e3e6; border-radius: 8px; background: #faf9f6; cursor: pointer; font: inherit; color: inherit; transition: transform 0.12s, border-color 0.12s; }
+.superspy-option { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 0.5rem; padding: 0.7rem 0.5rem; border: 2px solid var(--border); border-radius: 8px; background: var(--surface-sunken); cursor: pointer; font: inherit; color: inherit; transition: transform 0.12s, border-color 0.12s; }
 .superspy-option:hover { border-color: #2f9e44; transform: translateY(-3px); }
 .superspy-option .card { --card-h: 10rem; }
-.superspy-text { font-size: 0.8rem; line-height: 1.3; color: #333; }
+.superspy-text { font-size: 0.8rem; line-height: 1.3; color: var(--text-soft); }
 
 /* Hack the Planet: research rows being borrowed this turn (board.js markBorrowed). */
 .research .panel-row.borrowed { box-shadow: inset 0 0 0 2px var(--hacker); background: color-mix(in srgb, var(--hacker) 18%, transparent); }
 
 /* ---------- Trade window (hud.js drawTradeWindow) ---------- */
 .trade-overlay { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgb(10 14 24 / 0.6); }
-.trade-dialog { --accent: #2f9e44; width: min(40rem, 94vw); padding: 1rem 1.1rem; border-radius: 10px; border-top: 4px solid var(--accent); background: #fff; color: #1d1f24; box-shadow: 0 10px 30px rgb(0 0 0 / 0.45); font-size: 0.9rem; }
+.trade-dialog { --accent: #2f9e44; width: min(40rem, 94vw); padding: 1rem 1.1rem; border-radius: 10px; border-top: 4px solid var(--accent); background: var(--surface-raised); color: var(--text); box-shadow: 0 10px 30px rgb(0 0 0 / 0.45); font-size: 0.9rem; }
 .trade-dialog .spy-popover-name { text-align: center; margin-bottom: 0.6rem; }
 .trade-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; }
 .trade-column { display: flex; flex-direction: column; gap: 0.4rem; align-items: center; }
-.trade-heading { font-weight: 700; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: #555; margin-bottom: 0.1rem; }
+.trade-heading { font-weight: 700; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 0.1rem; }
 .trade-row { display: flex; align-items: center; gap: 0.3rem; }
 .trade-row.zero { opacity: 0.35; }
-.trade-row .step { width: 1.7rem; height: 1.7rem; border-radius: 50%; border: 1px solid #c9cbd0; background: #fff; font-weight: 700; cursor: pointer; line-height: 1; }
+.trade-row .step { width: 1.7rem; height: 1.7rem; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--surface-raised); font-weight: 700; cursor: pointer; line-height: 1; }
 .trade-row .step:disabled { opacity: 0.35; cursor: default; }
-.trade-row .res-pick { padding: 3px; border: 2px solid #e2e3e6; border-radius: 50%; background: #fff; cursor: pointer; line-height: 0; }
+.trade-row .res-pick { padding: 3px; border: 2px solid var(--border); border-radius: 50%; background: var(--surface-raised); cursor: pointer; line-height: 0; }
 .trade-row .res-pick:disabled { cursor: default; }
 .trade-count { min-width: 1.6rem; font-weight: 800; font-size: 1.1rem; text-align: center; }
 .trade-targets { gap: 0.45rem; }
-.trade-target { position: relative; width: 100%; display: flex; align-items: center; gap: 0.45rem; padding: 0.45rem 0.6rem; border: 2px solid #e2e3e6; border-radius: 8px; background: #faf9f6; font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-align: left; }
+.trade-target { position: relative; width: 100%; display: flex; align-items: center; gap: 0.45rem; padding: 0.45rem 0.6rem; border: 2px solid var(--border); border-radius: 8px; background: var(--surface-sunken); font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-align: left; }
 .trade-target:disabled { cursor: default; color: inherit; }
-.trade-target:not(:disabled):hover { border-color: #9fd3aa; }
-.trade-target.selected { border-color: #2f9e44; background: #e6f6e9; box-shadow: 0 0 0 2px rgb(47 158 68 / 0.25); }
+.trade-target:not(:disabled):hover { border-color: var(--select-hover-border); }
+.trade-target.selected { border-color: #2f9e44; background: var(--select-bg); box-shadow: 0 0 0 2px rgb(47 158 68 / 0.25); }
 .trade-dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--player); flex: none; }
 .trade-mark { margin-left: auto; font-weight: 900; font-size: 1.1rem; }
 .trade-target.accepted { border-color: #2f9e44; }
-.trade-target.accepted .trade-mark { color: #2f9e44; }
+.trade-target.accepted .trade-mark { color: var(--good-strong); }
 .trade-target.rejected { opacity: 0.6; }
-.trade-target.rejected .trade-mark { color: #c0392b; }
-.trade-target.waiting .trade-mark { color: #999; }
-.trade-status { margin: 0.8rem 0 0.6rem; text-align: center; font-weight: 600; color: #555; min-height: 1.2em; }
-.trade-status.good { color: #23803a; }
-.trade-status.bad { color: #c0392b; }
+.trade-target.rejected .trade-mark { color: var(--bad-text); }
+.trade-target.waiting .trade-mark { color: var(--text-faintest); }
+.trade-status { margin: 0.8rem 0 0.6rem; text-align: center; font-weight: 600; color: var(--text-muted); min-height: 1.2em; }
+.trade-status.good { color: var(--good-text); }
+.trade-status.bad { color: var(--bad-text); }
 .trade-dialog .activate { flex: 2; padding: 0.5rem; border-radius: 6px; border: none; cursor: pointer; background: #2f9e44; color: #fff; font-weight: 700; }
-.trade-dialog .activate:disabled { background: #c9cbd0; color: #6b6f78; cursor: not-allowed; }
-.trade-clock { flex: 2; padding: 0.5rem; border-radius: 6px; border: none; background: #fff4d6; color: #8a5a00; font-weight: 800; font-variant-numeric: tabular-nums; }
+.trade-dialog .activate:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
+.trade-clock { flex: 2; padding: 0.5rem; border-radius: 6px; border: none; background: var(--clock-bg); color: var(--clock-text); font-weight: 800; font-variant-numeric: tabular-nums; }
 
 /* Someone else's offer: the Accept / Reject box, and the read-only corner panel. */
 .trade-dialog.incoming .popover-buttons { align-items: center; }
-.trade-dialog .reject { flex: 1; padding: 0.5rem; border-radius: 6px; border: 1px solid #e0b4ae; background: #fff; color: #c0392b; font-weight: 700; cursor: pointer; }
+.trade-dialog .reject { flex: 1; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--reject-border); background: var(--surface-raised); color: var(--bad-text); font-weight: 700; cursor: pointer; }
 .trade-dialog.incoming .trade-clock { flex: none; padding: 0.5rem 0.7rem; border-radius: 6px; }
-span.trade-clock { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 6px; background: #fff4d6; color: #8a5a00; font-weight: 800; font-variant-numeric: tabular-nums; }
+span.trade-clock { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 6px; background: var(--clock-bg); color: var(--clock-text); font-weight: 800; font-variant-numeric: tabular-nums; }
 .trade-panel {
   position: fixed; z-index: 25; top: 4.2rem; right: 1rem; width: 17rem; padding: 0.6rem 0.75rem;
-  background: #fff; color: #1d1f24; border-radius: 8px; border-top: 4px solid var(--accent);
+  background: var(--surface-raised); color: var(--text); border-radius: 8px; border-top: 4px solid var(--accent);
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.35); font-size: 0.85rem;
 }
 .trade-panel-head { display: flex; align-items: center; justify-content: space-between; font-weight: 700; margin-bottom: 0.4rem; }
 .trade-panel-terms { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.45rem; }
 .trade-panel-terms > div { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
-.trade-panel-label { width: 3rem; color: #555; font-weight: 600; }
+.trade-panel-label { width: 3rem; color: var(--text-muted); font-weight: 600; }
 .trade-chip { display: inline-flex; align-items: center; gap: 2px; font-weight: 700; }
-.trade-chip.none { color: #999; font-weight: 400; }
+.trade-chip.none { color: var(--text-faintest); font-weight: 400; }
 .trade-panel-targets { display: flex; flex-direction: column; gap: 0.3rem; }
 .trade-panel .trade-target { padding: 0.3rem 0.5rem; }
-.trade-panel-note { margin-top: 0.4rem; color: #555; font-size: 0.8rem; }
+.trade-panel-note { margin-top: 0.4rem; color: var(--text-muted); font-size: 0.8rem; }
 
 /* ---------- Tactical nukes (hud.js openNukePopover / nuke mode) ---------- */
 #player-bar .card.back-nuke.clickable { cursor: pointer; transition: transform 0.12s; }
@@ -481,7 +622,7 @@ span.trade-clock { display: inline-block; padding: 0.1rem 0.45rem; border-radius
   from { box-shadow: 0 0 0 2px #e03131, 0 0 6px 2px rgb(224 49 49 / 0.45); }
   to { box-shadow: 0 0 0 3px #ff8787, 0 0 16px 6px rgb(224 49 49 / 0.9); }
 }
-.log .log-nuke { color: #b02525; font-weight: 600; }
+.log .log-nuke { color: var(--log-nuke); font-weight: 600; }
 
 /* Nuke explosion (hud.js explodeAt): flash, fireball, two shockwave rings,
    sparks flying out, a ☢ that rises and fades, and the panels shake. */
@@ -543,13 +684,13 @@ span.trade-clock { display: inline-block; padding: 0.1rem 0.45rem; border-radius
 /* Friendship Station: the defender's box, the corner panel, the targeted slot,
    and the blocked burst (blue-white instead of orange). */
 .trade-dialog.nuke-defense { --accent: #e03131; width: min(26rem, 92vw); text-align: center; }
-.trade-dialog.nuke-defense .spy-popover-name { color: #c92a2a; font-size: 1.1rem; }
+.trade-dialog.nuke-defense .spy-popover-name { color: var(--danger-text); font-size: 1.1rem; }
 .trade-dialog.nuke-defense p { margin: 0.45rem 0; }
 .trade-dialog.nuke-defense .popover-buttons { align-items: center; margin-top: 0.7rem; }
 .trade-dialog .nuke-block { background: #1c7ed6; }
 .nuke-panel { --accent: #e03131; }
 .slot.nuke-targeted { animation: nuke-glow 0.5s ease-in-out infinite alternate; }
-.log .log-blocked { color: #1864ab; font-weight: 600; }
+.log .log-blocked { color: var(--log-blocked); font-weight: 600; }
 .nuke-boom.blocked .boom-fireball { background: radial-gradient(circle, #fff 0 20%, #a5d8ff 40%, #4dabf7 60%, rgb(28 126 214 / 0) 75%); }
 .nuke-boom.blocked .boom-ring { border-color: rgb(165 216 255 / 0.95); }
 .nuke-boom.blocked .boom-ring.late { border-color: rgb(28 126 214 / 0.7); }
@@ -562,7 +703,7 @@ span.trade-clock { display: inline-block; padding: 0.1rem 0.45rem; border-radius
 .nuke-boom.award .boom-ring.late { border-color: rgb(250 176 5 / 0.7); }
 .nuke-boom.award .boom-spark { background: #fff9db; box-shadow: 0 0 6px 2px #fcc419; }
 .nuke-boom.award .boom-symbol { color: #fff3bf; text-shadow: 0 0 8px #fab005, 0 0 14px #f08c00; }
-.log .log-bonus { color: #9c6b00; font-weight: 600; }
+.log .log-bonus { color: var(--log-bonus); font-weight: 600; }
 
 /* More than 4 espionage cards: a pile you click to open a tray (hud.js spyPile). */
 #player-bar .spy-pile { cursor: pointer; transition: transform 0.12s; box-shadow: 3px -3px 0 -1px #3a175a, 6px -6px 0 -2px #2d1450, 0 2px 3px rgb(0 0 0 / 0.35); }
@@ -599,19 +740,20 @@ span.trade-clock { display: inline-block; padding: 0.1rem 0.45rem; border-radius
 .game-over { z-index: 50; overflow: hidden; }
 .game-over-dialog { max-height: calc(100vh - 2rem); overflow-y: auto; box-sizing: border-box; width: min(44rem, 94vw); text-align: center; position: relative; z-index: 1; }
 .game-over-title { font-size: 1.8rem; font-weight: 900; color: var(--accent); text-shadow: 0 1px 0 rgb(0 0 0 / 0.25); }
-.game-over-sub { color: #555; margin: 0.2rem 0 0.9rem; }
+.game-over-sub { color: var(--text-muted); margin: 0.2rem 0 0.9rem; }
+.game-over-unrated { margin: -0.5rem 0 1rem; font-size: 0.8rem; color: var(--text-dim); text-align: center; }
 .final-scores { width: 100%; border-collapse: collapse; margin-bottom: 1rem; font-size: 0.9rem; }
-.final-scores th { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: #777; padding: 0.3rem 0.4rem; border-bottom: 2px solid #e2e3e6; }
-.final-scores td { padding: 0.45rem 0.4rem; border-bottom: 1px solid #eee; }
+.final-scores th { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); padding: 0.3rem 0.4rem; border-bottom: 2px solid var(--border); }
+.final-scores td { padding: 0.45rem 0.4rem; border-bottom: 1px solid var(--border-faint); }
 .final-scores td.num { text-align: center; font-variant-numeric: tabular-nums; }
 .final-scores td.vp { font-weight: 900; font-size: 1.05rem; }
 .final-scores td.who { text-align: left; font-weight: 600; white-space: nowrap; }
 .final-scores td.who .player-ship { display: inline-block; width: 1.2rem; vertical-align: middle; margin-right: 0.3rem; }
 .final-scores td.who .player-ship svg { width: 100%; height: auto; }
-.final-scores td.tokens { font-size: 0.8rem; color: #555; }
-.final-scores td.rank { width: 2rem; font-weight: 800; color: #888; }
+.final-scores td.tokens { font-size: 0.8rem; color: var(--text-muted); }
+.final-scores td.rank { width: 2rem; font-weight: 800; color: var(--text-faint); }
 .final-scores tr.winner { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.game-over-wait { flex: 2; align-self: center; color: #555; font-weight: 600; }
+.game-over-wait { flex: 2; align-self: center; color: var(--text-muted); font-weight: 600; }
 .game-over .confetti { position: absolute; top: 0; z-index: 2; border-radius: 2px; pointer-events: none; }
 .show-results {
   position: fixed; z-index: 50; top: 4.2rem; left: 50%; transform: translateX(-50%); padding: 0.5rem 1rem;
@@ -639,34 +781,34 @@ span.trade-clock { display: inline-block; padding: 0.1rem 0.45rem; border-radius
 .setup-title { font-size: 1.6rem; font-weight: 800; letter-spacing: 0.01em; }
 .setup-title .player-name { color: var(--player); }
 .setup-sub { margin-top: 0.35rem; color: #aab3c2; font-size: 0.95rem; }
-.final-scores td.has-breakdown { cursor: help; text-decoration: underline dotted #999; text-underline-offset: 3px; }
-.game-over-section { margin: 0.2rem 0 0.1rem; text-align: left; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #888; }
+.final-scores td.has-breakdown { cursor: help; text-decoration: underline dotted var(--text-faintest); text-underline-offset: 3px; }
+.game-over-section { margin: 0.2rem 0 0.1rem; text-align: left; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-faint); }
 
 /* ---------- Trade window: colonies, research, espionage cards, nukes ---------- */
 .trade-dialog { max-height: calc(100vh - 2rem); overflow-y: auto; box-sizing: border-box; }
 .trade-grid > .trade-column:not(.trade-targets) { align-items: stretch; }
 .trade-grid > .trade-column:not(.trade-targets) > .trade-heading,
 .trade-grid > .trade-column:not(.trade-targets) > .trade-row { align-self: center; }
-.trade-extras { margin-top: 0.35rem; padding-top: 0.4rem; border-top: 1px solid #eceef1; }
-.trade-subheading { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #888; margin-bottom: 0.3rem; text-align: center; }
+.trade-extras { margin-top: 0.35rem; padding-top: 0.4rem; border-top: 1px solid var(--border-soft); }
+.trade-subheading { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-faint); margin-bottom: 0.3rem; text-align: center; }
 .trade-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; justify-content: center; }
 .trade-item {
-  --item: #8d9196; padding: 0.2rem 0.5rem; border-radius: 999px; border: 2px solid color-mix(in srgb, var(--item) 55%, #fff);
-  background: #fff; color: #1d1f24; font: 600 0.72rem/1.3 system-ui, sans-serif; cursor: pointer;
+  --item: #8d9196; padding: 0.2rem 0.5rem; border-radius: 999px; border: 2px solid color-mix(in srgb, var(--item) 55%, var(--surface-raised));
+  background: var(--surface-raised); color: var(--text); font: 600 0.72rem/1.3 system-ui, sans-serif; cursor: pointer;
 }
-.trade-item.selected { background: color-mix(in srgb, var(--item) 22%, #fff); border-color: var(--item); box-shadow: 0 0 0 1px var(--item); }
+.trade-item.selected { background: color-mix(in srgb, var(--item) 22%, var(--surface-raised)); border-color: var(--item); box-shadow: 0 0 0 1px var(--item); }
 .trade-item:disabled { cursor: default; }
 .trade-item:disabled:not(.selected) { opacity: 0.35; }
-.trade-stepper { margin-top: 0.35rem; padding-top: 0.4rem; border-top: 1px solid #eceef1; align-self: stretch; justify-content: center; }
-.trade-stepper-label { min-width: 6.5rem; text-align: right; font-size: 0.78rem; font-weight: 600; color: #444; }
-.trade-card-picker { margin: 0.6rem 0 0.2rem; padding: 0.5rem; border-radius: 8px; background: #f5f0fc; }
-.trade-chip.extra { padding: 0 0.35rem; border-radius: 999px; background: #eef0f3; font-size: 0.75rem; }
+.trade-stepper { margin-top: 0.35rem; padding-top: 0.4rem; border-top: 1px solid var(--border-soft); align-self: stretch; justify-content: center; }
+.trade-stepper-label { min-width: 6.5rem; text-align: right; font-size: 0.78rem; font-weight: 600; color: var(--text-label); }
+.trade-card-picker { margin: 0.6rem 0 0.2rem; padding: 0.5rem; border-radius: 8px; background: var(--picker-bg); }
+.trade-chip.extra { padding: 0 0.35rem; border-radius: 999px; background: var(--chip-bg); font-size: 0.75rem; }
 
 /* ---------- Bots (hud.js): die roll in the turn banner, roll lines in the log ---------- */
 #turn-banner .bot-roll {
-  margin-left: 0.5rem; padding: 0 0.45rem; border-radius: 6px; background: #fff; color: #1d1f24;
+  margin-left: 0.5rem; padding: 0 0.45rem; border-radius: 6px; background: var(--surface-raised); color: var(--text);
   font-weight: 800; box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
 }
 #turn-banner .bot-roll.fresh { animation: bot-roll-in 0.4s ease-out; }
 @keyframes bot-roll-in { 0% { transform: rotate(-200deg) scale(0.4); opacity: 0; } 100% { transform: none; opacity: 1; } }
-.log li.log-bot { color: #555; }
+.log li.log-bot { color: var(--text-muted); }

@@ -9,7 +9,7 @@
 // The only wired button is End turn (client.js listens for clicks on it).
 
 import { RESOURCES, COLONIES, ESPIONAGE_CARDS, ESPIONAGE_PRICE, COLONY_BASE_COST, researchInfo, BONUSES } from '/shared/board-data.js';
-import { resourceIcon, shipIcon, showRoute, clearRoute, clearMeasure } from './board.js';
+import { resourceIcon, shipIcon, showRoute, clearRoute, clearMeasure, resetPreview } from './board.js';
 import { bankTradeProblem } from '/shared/trade.js';
 
 const RESOURCE_ORDER = ['iron', 'oxygen', 'water', 'fuel'];
@@ -619,6 +619,7 @@ function setBuildMode(mode) {
   // Picking your starting colony isn't optional: Esc/Cancel just closes the bubble.
   if (!mode && choicesFor('earth').ok) mode = 'earth';
   buildMode = mode && canOpen(mode) ? mode : null;
+  if (buildMode) resetPreview(); // build mode's routes and prices are for the real board
   closeSpyPopover();
   clearRoute();
   markSlots();
@@ -855,7 +856,7 @@ document.addEventListener('keydown', (event) => {
   else if (closeSpyTray()) { /* collapsed the card tray */ }
   else if (closeDiscardTray()) { /* collapsed the discard tray */ }
   else if (buildMode) setBuildMode(null);
-  else clearMeasure(); // the planet measuring tool (board.js)
+  else if (!clearMeasure()) resetPreview(); // the measuring tool, then the round preview (board.js)
 });
 
 function box(title, ...children) {
@@ -981,6 +982,7 @@ function logLine(game, entry) {
     case 'setupDone': return html('li', { class: 'log-round' }, 'Everyone has landed · Round 1 begins');
     case 'earth': return html('li', {}, who(), ` starts on ${slotName(entry.slot)}`);
     case 'collect': return html('li', {}, who(), ` collected ${formatResources(entry.gained)}`);
+    case 'botReturned': return html('li', {}, who(), ` returned ${formatResources(entry.returned)} to the Bank (bots keep at most ${entry.cap} of each)`);
     case 'activate': return html('li', {}, who(), ` activated ${cardName(entry.card)}`,
       entry.copy ? `, copying ${cardName(entry.copy)}` : '',
       entry.bot ? '' : ` (paid ${formatResources(entry.paid)})`, ...effectDetails(game, entry));
@@ -1304,7 +1306,8 @@ function drawGameOver(game) {
   }
   const winner = game.players[game.winner];
   const scores = finalScores(game); // both tables list players in this order
-  // Games that ended before ratings existed have no rating column.
+  // No rating column for games that ended before ratings existed, or
+  // unrated games (gameRating = { unrated: reason }, e.g. only one person).
   const rated = Array.isArray(roomInfo.gameRating);
   const rowClass = (row) => (row.seat === game.winner ? 'winner' : '');
   const who = (row) => html('td', { class: 'who' }, html('span', { class: 'player-ship' }, shipIcon(game.players[row.seat].color)),
@@ -1345,6 +1348,7 @@ function drawGameOver(game) {
       html('div', { class: 'game-over-title' }, '🏆 ', game.winner === game.you ? 'You win!' : `${winner.name} wins!`),
       html('div', { class: 'game-over-sub' }, `${winner.name} reached ${winner.vp} VP in round ${game.round}`),
       table(['', 'Player', 'VP', 'Colonies', 'Research', 'Bonus tokens', ...(rated ? ['Rating'] : [])], scoreRows),
+      roomInfo.gameRating?.unrated ? html('div', { class: 'game-over-unrated' }, roomInfo.gameRating.unrated) : '',
       html('div', { class: 'game-over-section' }, 'Stats'),
       table(['', 'Player', 'Resources acquired', 'Resources used', 'Espionage cards used', 'Nukes used', 'Nuke success rate'], statRows),
       html('div', { class: 'popover-buttons' }, viewBoard, again)));

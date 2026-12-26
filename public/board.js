@@ -11,7 +11,7 @@
 
 import {
   RESOURCES, ORBITS, ASTEROID_BELT, DISC_RADIUS, SUN_RADIUS, SPOKES,
-  COLONIES, RESEARCH, BONUSES, PLAYER_COLORS, pegPoint, rulerDistance, fuelRate,
+  COLONIES, RESEARCH, BONUSES, PLAYER_COLORS, pegPoint, rulerDistance, fuelRate, planetsAfter,
 } from '/shared/board-data.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -77,8 +77,8 @@ function drawDisc(svg) {
 
   // Paper, the cream ring, and the dark disc.
   svg.append(
-    el('rect', { x: -800, y: -800, width: 1600, height: 1600, fill: '#dfe5e8' }),
-    el('circle', { r: 770, fill: '#f3ede0', stroke: '#c8c0ad', 'stroke-width': 3 }),
+    el('rect', { class: 'board-paper', x: -800, y: -800, width: 1600, height: 1600, fill: '#dfe5e8' }),
+    el('circle', { class: 'board-rim', r: 770, fill: '#f3ede0', stroke: '#c8c0ad', 'stroke-width': 3 }),
     el('circle', { r: DISC_RADIUS, fill: '#1f2534' }),
   );
 
@@ -195,7 +195,7 @@ const MAX_GLIDE_PEGS = 3; // further than this (a new game, a reload) just jumps
 const planetEls = new Map(); // orbit id -> { g, title, shown (fractional peg), frame }
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
-function drawPlanets(planets) {
+function drawPlanets(planets, glideMs = PLANET_GLIDE_MS) {
   const layer = document.getElementById('planet-layer');
   for (const orbit of ORBITS) {
     const peg = planets[orbit.id];
@@ -211,7 +211,7 @@ function drawPlanets(planets) {
       planetEls.set(orbit.id, p);
       placePlanet(orbit, p, peg);
     } else {
-      glidePlanet(orbit, p, peg);
+      glidePlanet(orbit, p, peg, glideMs);
     }
     p.title.textContent = `${orbit.name} (peg ${peg})`;
   }
@@ -237,7 +237,7 @@ function placePlanet(orbit, p, peg) {
 
 // Slide from wherever the planet is drawn now (maybe mid-glide) to `peg`,
 // the short way round the orbit, easing in and out.
-function glidePlanet(orbit, p, peg) {
+function glidePlanet(orbit, p, peg, glideMs = PLANET_GLIDE_MS) {
   if (p.target === peg || (p.target === null && p.shown === peg)) return;
   cancelAnimationFrame(p.frame);
   p.target = peg;
@@ -252,7 +252,7 @@ function glidePlanet(orbit, p, peg) {
   const from = p.shown;
   const start = performance.now();
   const tick = (now) => {
-    const t = Math.min(1, (now - start) / PLANET_GLIDE_MS);
+    const t = Math.min(1, (now - start) / glideMs);
     const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
     placePlanet(orbit, p, t === 1 ? peg : from + steps * eased);
     if (measure.includes(orbit.id)) drawMeasure(); // the line follows the planet
@@ -407,15 +407,17 @@ export function initBoard() {
   svg.addEventListener('click', (event) => {
     pickPlanet(event.target.closest('[data-planet]')?.dataset.planet ?? null);
   });
+  initPreview();
 }
 
 // game: the view from the server (planets = orbit id -> peg, slots, players,
 // actions = what you can buy and for how much).
-export function renderBoardState({ planets = {}, slots = {}, players = [], actions = {}, hacked = null, monopolies = {} }) {
-  latestPlanets = planets;
-  drawPlanets(planets);
+export function renderBoardState({ planets = {}, round = null, slots = {}, players = [], actions = {}, hacked = null, monopolies = {} }) {
+  realPlanets = planets;
+  realRound = round;
+  if (previewRound === round || round === null) previewRound = null; // the game caught up with the preview
   if (measure.some((id) => planets[id] === undefined)) measure = []; // no game (yet)
-  drawMeasure();
+  showPlanets(PLANET_GLIDE_MS);
   drawShips(slots, players);
   drawResearchCosts(actions.buyResearch);
   fitRowNames(); // the cost icons take room from the names
@@ -482,7 +484,7 @@ export function clearRoute() {
 // Click a planet again, or empty space, or press Esc to clear.
 // ---------------------------------------------------------------------------
 
-let latestPlanets = {}; // orbit id -> peg, from the last renderBoardState
+let latestPlanets = {}; // orbit id -> peg, as DRAWN (the preview round, if previewing)
 let measure = []; // the picked planet ids: none, one, or two
 
 function pickPlanet(id) {
@@ -527,6 +529,89 @@ function drawMeasure() {
   layer.replaceChildren(el('line', { x1, y1, x2, y2, class: 'measure-line' }));
   labelLayer.replaceChildren(el('text', { x: (x1 + x2) / 2, y: (y1 + y2) / 2, class: 'measure-label', dy: -12 },
     fuelLabel(latestPlanets, from, to)));
+}
+
+// ---------------------------------------------------------------------------
+// Preview: step the planets forward/back a round to see where they'll be
+// (or were), e.g. to measure distances for a future turn. A scratchpad in
+// this browser only: the server never hears about it, every player has their
+// own, and real costs (build mode, prices, the server's checks) always use
+// the real board. The measuring tool uses whatever is drawn.
+// We remember which ROUND is being previewed, not "+2", so when the real
+// round ticks over the view stays put; once the game reaches that round the
+// preview just becomes the real board.
+// ---------------------------------------------------------------------------
+
+const PREVIEW_GLIDE_MS = 500; // quicker than a real move, so clicking feels snappy
+let realPlanets = {}; // orbit id -> peg, from the server
+let realRound = null;
+let previewRound = null; // null = showing the real board
+
+const previewOffset = () => (previewRound === null || realRound === null ? 0 : previewRound - realRound);
+
+// Draw the planets for the previewed round (or the real one), and refresh
+// everything that depends on where they're drawn.
+function showPlanets(glideMs) {
+  latestPlanets = planetsAfter(realPlanets, previewOffset());
+  drawPlanets(latestPlanets, glideMs);
+  drawMeasure();
+  drawPreviewControls();
+}
+
+function stepPreview(rounds) {
+  if (realRound === null || document.body.classList.contains('build-mode')) return;
+  const target = (previewRound ?? realRound) + rounds;
+  if (target < 1) return; // nothing before the game started
+  previewRound = target === realRound ? null : target;
+  showPlanets(PREVIEW_GLIDE_MS);
+}
+
+// Back to the real board. Returns true if it was previewing (so Esc can stop there).
+// hud.js calls it when you enter build mode, so you never buy off a hypothetical board.
+export function resetPreview() {
+  if (previewRound === null) return false;
+  previewRound = null;
+  showPlanets(PREVIEW_GLIDE_MS);
+  return true;
+}
+
+function initPreview() {
+  const box = document.createElement('div');
+  box.id = 'board-preview';
+  box.className = 'board-preview';
+  box.innerHTML = `
+    <button type="button" data-step="-1" title="Where the planets were a round earlier (←)" aria-label="Previous round">◀</button>
+    <span class="preview-label"></span>
+    <button type="button" data-step="1" title="Where the planets will be a round later (→)" aria-label="Next round">▶</button>
+    <button type="button" class="preview-reset" title="Back to the real board (Esc)">⟲ Reset</button>`;
+  box.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.classList.contains('preview-reset')) resetPreview();
+    else stepPreview(Number(button.dataset.step));
+  });
+  document.getElementById('board-area').append(box);
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (realRound === null || document.getElementById('board-area')?.closest('[hidden]')) return;
+    stepPreview(event.key === 'ArrowRight' ? 1 : -1);
+  });
+  drawPreviewControls();
+}
+
+function drawPreviewControls() {
+  const box = document.getElementById('board-preview');
+  if (!box) return;
+  const offset = previewOffset();
+  box.hidden = realRound === null;
+  document.getElementById('board-area').classList.toggle('previewing', offset !== 0);
+  const shownRound = realRound + offset;
+  box.querySelector('.preview-label').textContent = offset === 0
+    ? `Round ${shownRound}`
+    : `Round ${shownRound} (${offset > 0 ? '+' : '−'}${Math.abs(offset)})`;
+  box.querySelector('[data-step="-1"]').disabled = shownRound <= 1;
+  box.querySelector('.preview-reset').hidden = offset === 0;
 }
 
 initBoard(); // the printed board is the same in every game, so draw it once

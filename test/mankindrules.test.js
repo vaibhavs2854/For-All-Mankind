@@ -4,7 +4,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ORBITS, COLONIES, RESEARCH } from '../shared/board-data.js';
+import { ORBITS, COLONIES, RESEARCH, planetsAfter } from '../shared/board-data.js';
 
 import {
   createInitialState,
@@ -43,6 +43,7 @@ import {
   SEATS,
   BANK_RESOURCES_START,
   BANK_NUKES_START,
+  BOT_HAND_CAP,
   ESPIONAGE_DECK,
   SHIPS_PER_PLAYER,
   RESOURCE_IDS,
@@ -286,7 +287,8 @@ describe('endTurn', () => {
     const state = playRound(newGame());
     const last = state.log.at(-1);
     assert.deepEqual(last, { round: 2, type: 'roundStart' });
-    assert.equal(state.log.at(-2).type, 'collect');
+    // (a bot over the hand cap adds a 'botReturned' line after its collect)
+    assert.equal(state.log.filter((e) => e.type !== 'botReturned').at(-2).type, 'collect');
   });
 
   test('version goes up by 1 per move', () => {
@@ -2609,5 +2611,95 @@ describe('gameSummary (career totals)', () => {
     assert.deepEqual(summary.spied, {});
     assert.deepEqual(summary.nukes, {});
     assert.equal(summary.vp, vpOf(newGame(), 0));
+  });
+});
+
+describe('planetsAfter (board preview + end-of-round move)', () => {
+  const start = Object.fromEntries(ORBITS.map((o) => [o.id, 0]));
+
+  test('one round forward moves every planet 1 peg, wrapping at the end of its orbit', () => {
+    const last = Object.fromEntries(ORBITS.map((o) => [o.id, o.pegs - 1]));
+    assert.deepEqual(planetsAfter(start, 1), Object.fromEntries(ORBITS.map((o) => [o.id, 1])));
+    assert.deepEqual(planetsAfter(last, 1), start);
+  });
+
+  test('going backwards wraps past peg 0', () => {
+    assert.deepEqual(planetsAfter(start, -1), Object.fromEntries(ORBITS.map((o) => [o.id, o.pegs - 1])));
+  });
+
+  test('forward then back is where you started, and the input is not changed', () => {
+    const planets = { mercury: 2, venus: 4, earth: 0, mars: 9, jupiter: 13, saturn: 5, uranus: 24, neptune: 0, pluto: 39 };
+    const copy = { ...planets };
+    assert.deepEqual(planetsAfter(planetsAfter(planets, 17), -17), planets);
+    assert.deepEqual(planetsAfter(planets, 0), planets);
+    assert.deepEqual(planets, copy);
+  });
+
+  test('a full orbit brings a planet back to the same peg', () => {
+    for (const o of ORBITS) assert.equal(planetsAfter({ [o.id]: 3 % o.pegs }, o.pegs)[o.id], 3 % o.pegs);
+  });
+
+  test('ending a round moves the planets the same way', () => {
+    const state = newGame();
+    const after = playRound(state);
+    assert.equal(after.round, state.round + 1);
+    assert.deepEqual(after.planets, planetsAfter(state.planets, 1));
+  });
+});
+
+describe('bot hand cap (house rule, RULES.md §14.3)', () => {
+  // Give `seat` `n` of every resource, taken from the Bank so totals still add up.
+  const fill = (state, seat, n) => {
+    for (const r of RESOURCE_IDS) {
+      state.bank.resources[r] -= n - state.players[seat].resources[r];
+      state.players[seat].resources[r] = n;
+    }
+  };
+
+  test('after collecting, a bot returns anything above the cap to the Bank', () => {
+    const state = newGame(); // seats 2 and 3 are bots
+    fill(state, 2, 10);
+    const bankBefore = { ...state.bank.resources };
+    const after = playRound(state);
+    for (const r of RESOURCE_IDS) assert.equal(after.players[2].resources[r], BOT_HAND_CAP, r);
+    const entry = after.log.find((e) => e.type === 'botReturned' && e.seat === 2);
+    assert.ok(entry, 'logged');
+    assert.equal(entry.cap, BOT_HAND_CAP);
+    // it collected on top of its 10, then gave back everything over the cap
+    const collected = after.log.find((e) => e.type === 'collect' && e.seat === 2).gained;
+    for (const r of RESOURCE_IDS) assert.equal(entry.returned[r] ?? 0, 10 + (collected[r] ?? 0) - BOT_HAND_CAP, r);
+    assert.ok(after.log.indexOf(entry) === after.log.findIndex((e) => e.type === 'collect' && e.seat === 2) + 1, 'right after its collect line');
+    assert.ok(RESOURCE_IDS.some((r) => after.bank.resources[r] > bankBefore[r] - 10), 'the Bank got some back');
+    assertResourcesConserved(after);
+  });
+
+  test('humans are never capped, and a bot under the cap logs nothing', () => {
+    const state = newGame();
+    fill(state, 0, 10);
+    fill(state, 3, 0);
+    const after = playRound(state);
+    assert.ok(RESOURCE_IDS.every((r) => after.players[0].resources[r] >= 10));
+    assert.ok(!after.log.some((e) => e.type === 'botReturned' && e.seat === 0));
+    assert.ok(RESOURCE_IDS.every((r) => after.players[3].resources[r] <= BOT_HAND_CAP));
+    const collected3 = after.log.find((e) => e.type === 'collect' && e.seat === 3).gained;
+    const over = RESOURCE_IDS.some((r) => (collected3[r] ?? 0) > BOT_HAND_CAP);
+    assert.equal(after.log.some((e) => e.type === 'botReturned' && e.seat === 3), over);
+    assertResourcesConserved(after);
+  });
+
+  test('a long game with bots never drains the Bank into bot hands', () => {
+    // Checked whenever it's Alice's turn again: every bot has just ended its
+    // turn, so none holds more than the cap. (Mid-turn a bot can briefly go
+    // over, e.g. by stealing, and a bot that wins mid-turn never gets to its
+    // end-of-turn cap; that's fine.)
+    let state = createInitialState([{ id: 'p1', name: 'Alice' }], SEED, { botsPlay: true });
+    for (let i = 0; i < 15 && state.phase === 'play'; i++) {
+      state = applyMove(state, 'p1', endTurn);
+      assertResourcesConserved(state);
+      if (state.phase !== 'play') break;
+      for (const p of state.players.filter((p) => p.is_bot)) {
+        for (const r of RESOURCE_IDS) assert.ok(p.resources[r] <= BOT_HAND_CAP, `round ${state.round}: ${p.name} has ${p.resources[r]} ${r}`);
+      }
+    }
   });
 });

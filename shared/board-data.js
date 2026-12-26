@@ -79,6 +79,20 @@ export function rulerDistance(planets, from, to) {
   return Math.min(RULER_MAX, Math.max(1, units));
 }
 
+// Where the planets will be `rounds` rounds from now (negative = rounds ago).
+// Each round every planet moves 1 peg counter-clockwise (RULES.md §13.3), so
+// it's just peg + rounds, wrapped around its orbit. Returns a new object.
+// The rules use it for the real end-of-round move; the board uses it for the
+// "preview future rounds" scratchpad, so the two can't disagree.
+export function planetsAfter(planets, rounds) {
+  const moved = {};
+  for (const orbit of ORBITS) {
+    if (planets[orbit.id] === undefined) continue;
+    moved[orbit.id] = (((planets[orbit.id] + rounds) % orbit.pegs) + orbit.pegs) % orbit.pegs;
+  }
+  return moved;
+}
+
 export const isOuter = (planet) => ORBITS.find((o) => o.id === planet).group === 'outer';
 
 // FUEL per Ruler unit: 1 between Inner Planets, 2 to or from an Outer one.

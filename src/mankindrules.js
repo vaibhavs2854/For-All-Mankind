@@ -54,7 +54,7 @@
 
 import {
   RESOURCES, ORBITS, COLONIES, PLAYER_COLORS, ESPIONAGE_CARDS, ESPIONAGE_PRICE, COLONY_BASE_COST,
-  RESEARCH, researchInfo, BONUSES, rulerDistance, fuelRate, isOuter, straightLine,
+  RESEARCH, researchInfo, BONUSES, rulerDistance, fuelRate, isOuter, straightLine, planetsAfter,
 } from '../shared/board-data.js';
 import { bankTradeProblem, BANK_TRADE_RATE, SHIPPING_TRADE_RATE } from '../shared/trade.js';
 
@@ -70,6 +70,10 @@ export const SHIPS_PER_PLAYER = 10;
 export const RESOURCE_IDS = Object.keys(RESOURCES); // ['iron', 'oxygen', 'water', 'fuel']
 export const BANK_RESOURCES_START = 25; // of each resource
 export const BANK_NUKES_START = 12;
+// House rule (RULES.md §14.3): bots never spend, so at the end of each turn a
+// bot gives back anything above this many of each resource. Otherwise bots
+// soak up the whole Bank.
+export const BOT_HAND_CAP = 3;
 // What every colony costs before fuel (§6.2).
 export { COLONY_BASE_COST }; // lives in board-data.js so the HUD can show it
 
@@ -1516,6 +1520,7 @@ function endTurn(state, seat) {
   delete state.hacked; // Hack the Planet lasts until the end of your turn
   const gained = collectResources(state, seat);
   addLog(state, { type: 'collect', seat, gained });
+  if (state.players[seat].is_bot) returnBotExcess(state, seat);
 
   state.currentSeat = (seat + 1) % SEATS;
   if (state.currentSeat === 0) {
@@ -1782,6 +1787,20 @@ function collectResources(state, seat) {
   return gained;
 }
 
+// House rule: a bot keeps at most BOT_HAND_CAP of each resource; the rest goes
+// back to the Bank (logged as 'botReturned'). Runs right after it collects.
+function returnBotExcess(state, seat) {
+  const hand = state.players[seat].resources;
+  const returned = {};
+  for (const r of RESOURCE_IDS) {
+    const extra = Math.max(0, hand[r] - BOT_HAND_CAP);
+    hand[r] -= extra;
+    state.bank.resources[r] += extra;
+    if (extra) returned[r] = extra;
+  }
+  if (Object.keys(returned).length) addLog(state, { type: 'botReturned', seat, returned, cap: BOT_HAND_CAP });
+}
+
 // Moves up to `amounts` of each resource from the bank to a player.
 // Returns what was actually moved.
 function moveFromBank(state, seat, amounts) {
@@ -1798,9 +1817,7 @@ function moveFromBank(state, seat, amounts) {
 
 // Every planet moves 1 peg counter-clockwise (§13.3).
 function rotatePlanets(state) {
-  for (const orbit of ORBITS) {
-    state.planets[orbit.id] = (state.planets[orbit.id] + 1) % orbit.pegs;
-  }
+  state.planets = planetsAfter(state.planets, 1);
 }
 
 // Log entries are data, not sentences; the client words them (hud.js).
